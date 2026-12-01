@@ -16,6 +16,13 @@ export const CATEGORIES: Category[] = [
     queryTopic: 'topic:machine-learning OR topic:deep-learning OR topic:llm',
   },
   {
+    id: 'llm-evals',
+    name: 'LLM Evals & Red-Team',
+    description: 'Synthetic edge-case datasets, prompt injection scanners, hallucination benchmarks, and guardrail harnesses.',
+    icon: 'FlaskConical',
+    queryTopic: 'llm-evaluation OR prompt-injection OR synthetic-data in:name,description,topics',
+  },
+  {
     id: 'web-frameworks',
     name: 'Web & Frameworks',
     description: 'Next-gen reactive frontends, full-stack frameworks, runtime engines, and UI systems.',
@@ -742,6 +749,323 @@ export const CURATED_PROJECTS: Repository[] = [
     category: 'videography-media',
     license: { key: 'lgpl-2.1', name: 'GNU Lesser General Public License v2.1', spdx_id: 'LGPL-2.1' }
   },
+
+  // LLM Evals, Synthetic Data & Red-Teaming
+  {
+    id: 'eval-1',
+    name: 'promptfoo',
+    full_name: 'promptfoo/promptfoo',
+    owner: {
+      login: 'promptfoo',
+      avatar_url: 'https://avatars.githubusercontent.com/u/137907881?v=4',
+      html_url: 'https://github.com/promptfoo'
+    },
+    description: 'Test your prompts, agents, and RAGs. Red teaming, pentesting, and vulnerability scanning for AI apps with CI/CD integration.',
+    html_url: 'https://github.com/promptfoo/promptfoo',
+    homepage: 'https://promptfoo.dev',
+    stargazers_count: 27857,
+    forks_count: 2890,
+    open_issues_count: 1129,
+    language: 'TypeScript',
+    topics: ['evaluation', 'evaluation-framework', 'llm', 'red-teaming', 'prompt-injection'],
+    updated_at: '2026-11-30T12:00:00Z',
+    category: 'llm-evals',
+    license: { key: 'mit', name: 'MIT License', spdx_id: 'MIT' }
+  },
+  {
+    id: 'eval-2',
+    name: 'deepeval',
+    full_name: 'confident-ai/deepeval',
+    owner: {
+      login: 'confident-ai',
+      avatar_url: 'https://avatars.githubusercontent.com/u/130858411?v=4',
+      html_url: 'https://github.com/confident-ai'
+    },
+    description: 'The open-source LLM Evaluation Framework for testing hallucinations, faithfulness, synthetic edge cases, and agent assertions.',
+    html_url: 'https://github.com/confident-ai/deepeval',
+    homepage: 'https://deepeval.com',
+    stargazers_count: 19739,
+    forks_count: 2291,
+    open_issues_count: 954,
+    language: 'Python',
+    topics: ['evaluation-framework', 'llm-evaluation', 'synthetic-data', 'hallucination', 'python'],
+    updated_at: '2026-11-30T11:00:00Z',
+    category: 'llm-evals',
+    license: { key: 'apache-2.0', name: 'Apache License 2.0', spdx_id: 'Apache-2.0' }
+  },
+  {
+    id: 'eval-3',
+    name: 'garak',
+    full_name: 'NVIDIA/garak',
+    owner: {
+      login: 'NVIDIA',
+      avatar_url: 'https://avatars.githubusercontent.com/u/1728152?v=4',
+      html_url: 'https://github.com/NVIDIA'
+    },
+    description: 'The LLM vulnerability scanner: probes for prompt injection, data leakage, hallucinations, and adversarial corner cases.',
+    html_url: 'https://github.com/NVIDIA/garak',
+    homepage: 'https://garak.ai',
+    stargazers_count: 10257,
+    forks_count: 1550,
+    open_issues_count: 652,
+    language: 'Python',
+    topics: ['ai', 'llm-evaluation', 'llm-security', 'security-scanners', 'prompt-injection'],
+    updated_at: '2026-11-30T09:00:00Z',
+    category: 'llm-evals',
+    license: { key: 'apache-2.0', name: 'Apache License 2.0', spdx_id: 'Apache-2.0' }
+  },
+  {
+    id: 'eval-4',
+    name: 'giskard-oss',
+    full_name: 'Giskard-AI/giskard-oss',
+    owner: {
+      login: 'Giskard-AI',
+      avatar_url: 'https://avatars.githubusercontent.com/u/71782571?v=4',
+      html_url: 'https://github.com/Giskard-AI'
+    },
+    description: 'Open-Source Evaluation & Testing library for LLM Agents, automated edge-case generation, and robustness scanning.',
+    html_url: 'https://github.com/Giskard-AI/giskard-oss',
+    homepage: 'https://giskard.ai',
+    stargazers_count: 5976,
+    forks_count: 520,
+    open_issues_count: 180,
+    language: 'Python',
+    topics: ['llm-evaluation', 'synthetic-data', 'red-teaming', 'agents'],
+    updated_at: '2026-11-29T16:00:00Z',
+    category: 'llm-evals',
+    license: { key: 'apache-2.0', name: 'Apache License 2.0', spdx_id: 'Apache-2.0' }
+  },
+  {
+    id: 'eval-5',
+    name: 'distilabel',
+    full_name: 'argilla-io/distilabel',
+    owner: {
+      login: 'argilla-io',
+      avatar_url: 'https://avatars.githubusercontent.com/u/18415507?v=4',
+      html_url: 'https://github.com/argilla-io'
+    },
+    description: 'Framework for synthetic data and AI feedback pipelines to generate scalable test sets and evaluation benchmarks.',
+    html_url: 'https://github.com/argilla-io/distilabel',
+    homepage: 'https://distilabel.argilla.io',
+    stargazers_count: 3473,
+    forks_count: 269,
+    open_issues_count: 127,
+    language: 'Python',
+    topics: ['ai', 'synthetic-data', 'llms', 'rlaif', 'python'],
+    updated_at: '2026-11-29T14:00:00Z',
+    category: 'llm-evals',
+    license: { key: 'apache-2.0', name: 'Apache License 2.0', spdx_id: 'Apache-2.0' }
+  },
+  {
+    id: 'eval-6',
+    name: 'ragas',
+    full_name: 'vibrantlabsai/ragas',
+    owner: {
+      login: 'vibrantlabsai',
+      avatar_url: 'https://avatars.githubusercontent.com/u/122604797?v=4',
+      html_url: 'https://github.com/vibrantlabsai'
+    },
+    description: 'Evaluation and test-data generation framework for RAG pipelines, faithfulness, and context precision.',
+    html_url: 'https://github.com/vibrantlabsai/ragas',
+    homepage: 'https://ragas.io',
+    stargazers_count: 16484,
+    forks_count: 1877,
+    open_issues_count: 190,
+    language: 'Python',
+    topics: ['evaluation', 'llm', 'rag', 'synthetic-data', 'llmops'],
+    updated_at: '2026-11-29T12:00:00Z',
+    category: 'llm-evals',
+    license: { key: 'apache-2.0', name: 'Apache License 2.0', spdx_id: 'Apache-2.0' }
+  },
+  {
+    id: 'eval-7',
+    name: 'langfuse',
+    full_name: 'langfuse/langfuse',
+    owner: {
+      login: 'langfuse',
+      avatar_url: 'https://avatars.githubusercontent.com/u/134601687?v=4',
+      html_url: 'https://github.com/langfuse'
+    },
+    description: 'Open-source LLM engineering platform for tracing, agent observability, dataset runs, and automated evals.',
+    html_url: 'https://github.com/langfuse/langfuse',
+    homepage: 'https://langfuse.com',
+    stargazers_count: 38018,
+    forks_count: 4351,
+    open_issues_count: 320,
+    language: 'TypeScript',
+    topics: ['evaluation', 'observability', 'llmops', 'tracing'],
+    updated_at: '2026-11-30T10:00:00Z',
+    category: 'llm-evals',
+    license: { key: 'mit', name: 'MIT License', spdx_id: 'MIT' }
+  },
+  {
+    id: 'eval-8',
+    name: 'phoenix',
+    full_name: 'Arize-ai/phoenix',
+    owner: {
+      login: 'Arize-ai',
+      avatar_url: 'https://avatars.githubusercontent.com/u/59858760?v=4',
+      html_url: 'https://github.com/Arize-ai'
+    },
+    description: 'AI Observability and Evaluation platform for benchmarking hallucinations, traces, and experiments.',
+    html_url: 'https://github.com/Arize-ai/phoenix',
+    homepage: 'https://phoenix.arize.com',
+    stargazers_count: 12490,
+    forks_count: 1347,
+    open_issues_count: 210,
+    language: 'Python',
+    topics: ['ai-observability', 'evaluation', 'hallucination', 'agents'],
+    updated_at: '2026-11-29T10:00:00Z',
+    category: 'llm-evals',
+    license: { key: 'apache-2.0', name: 'Apache License 2.0', spdx_id: 'Apache-2.0' }
+  },
+  {
+    id: 'eval-9',
+    name: 'guardrails',
+    full_name: 'guardrails-ai/guardrails',
+    owner: {
+      login: 'guardrails-ai',
+      avatar_url: 'https://avatars.githubusercontent.com/u/140440022?v=4',
+      html_url: 'https://github.com/guardrails-ai'
+    },
+    description: 'Validate structured LLM outputs, enforce input/output safety policies, and block PII or prompt leaks.',
+    html_url: 'https://github.com/guardrails-ai/guardrails',
+    homepage: 'https://guardrailsai.com',
+    stargazers_count: 7656,
+    forks_count: 751,
+    open_issues_count: 145,
+    language: 'Python',
+    topics: ['guardrails', 'llm-safety', 'validation', 'python'],
+    updated_at: '2026-11-28T14:00:00Z',
+    category: 'llm-evals',
+    license: { key: 'apache-2.0', name: 'Apache License 2.0', spdx_id: 'Apache-2.0' }
+  },
+  {
+    id: 'eval-10',
+    name: 'Guardrails',
+    full_name: 'NVIDIA-NeMo/Guardrails',
+    owner: {
+      login: 'NVIDIA-NeMo',
+      avatar_url: 'https://avatars.githubusercontent.com/u/213689629?v=4',
+      html_url: 'https://github.com/NVIDIA-NeMo'
+    },
+    description: 'Programmable safety and security guardrails for LLM chatbots and agentic workflows.',
+    html_url: 'https://github.com/NVIDIA-NeMo/Guardrails',
+    homepage: 'https://developer.nvidia.com/nemo-guardrails',
+    stargazers_count: 7614,
+    forks_count: 921,
+    open_issues_count: 180,
+    language: 'Python',
+    topics: ['guardrails', 'llm-safety', 'llm-security', 'jailbreak'],
+    updated_at: '2026-11-28T11:00:00Z',
+    category: 'llm-evals',
+    license: { key: 'apache-2.0', name: 'Apache License 2.0', spdx_id: 'Apache-2.0' }
+  },
+  {
+    id: 'eval-11',
+    name: 'evals',
+    full_name: 'openai/evals',
+    owner: {
+      login: 'openai',
+      avatar_url: 'https://avatars.githubusercontent.com/u/14957082?v=4',
+      html_url: 'https://github.com/openai'
+    },
+    description: 'Framework for evaluating LLMs and LLM systems with an open-source registry of standardized benchmarks.',
+    html_url: 'https://github.com/openai/evals',
+    homepage: 'https://github.com/openai/evals',
+    stargazers_count: 19820,
+    forks_count: 3137,
+    open_issues_count: 140,
+    language: 'Python',
+    topics: ['evaluation', 'benchmarks', 'llm', 'testing'],
+    updated_at: '2026-11-25T10:00:00Z',
+    category: 'llm-evals',
+    license: { key: 'mit', name: 'MIT License', spdx_id: 'MIT' }
+  },
+  {
+    id: 'eval-12',
+    name: 'dspy',
+    full_name: 'stanfordnlp/dspy',
+    owner: {
+      login: 'stanfordnlp',
+      avatar_url: 'https://avatars.githubusercontent.com/u/3046006?v=4',
+      html_url: 'https://github.com/stanfordnlp'
+    },
+    description: 'Framework for systematically optimizing, evaluating, and asserting structured LLM programs.',
+    html_url: 'https://github.com/stanfordnlp/dspy',
+    homepage: 'https://dspy.ai',
+    stargazers_count: 39323,
+    forks_count: 3569,
+    open_issues_count: 420,
+    language: 'Python',
+    topics: ['llm', 'evaluation', 'optimization', 'rag'],
+    updated_at: '2026-11-30T08:00:00Z',
+    category: 'llm-evals',
+    license: { key: 'mit', name: 'MIT License', spdx_id: 'MIT' }
+  },
+  {
+    id: 'eval-13',
+    name: 'trulens',
+    full_name: 'truera/trulens',
+    owner: {
+      login: 'truera',
+      avatar_url: 'https://avatars.githubusercontent.com/u/51224128?v=4',
+      html_url: 'https://github.com/truera'
+    },
+    description: 'Evaluation and experiment tracking for RAG groundedness, relevance, and multi-step AI agents.',
+    html_url: 'https://github.com/truera/trulens',
+    homepage: 'https://trulens.org',
+    stargazers_count: 3708,
+    forks_count: 418,
+    open_issues_count: 95,
+    language: 'Python',
+    topics: ['agent-evaluation', 'llm-evaluation', 'observability', 'rag'],
+    updated_at: '2026-11-28T09:00:00Z',
+    category: 'llm-evals',
+    license: { key: 'mit', name: 'MIT License', spdx_id: 'MIT' }
+  },
+  {
+    id: 'eval-14',
+    name: 'lighteval',
+    full_name: 'huggingface/lighteval',
+    owner: {
+      login: 'huggingface',
+      avatar_url: 'https://avatars.githubusercontent.com/u/25720743?v=4',
+      html_url: 'https://github.com/huggingface'
+    },
+    description: 'Hugging Face all-in-one toolkit for evaluating LLMs accurately across custom suites and backends.',
+    html_url: 'https://github.com/huggingface/lighteval',
+    homepage: 'https://huggingface.co/docs/lighteval',
+    stargazers_count: 2595,
+    forks_count: 633,
+    open_issues_count: 85,
+    language: 'Python',
+    topics: ['evaluation-framework', 'evaluation-metrics', 'huggingface', 'llm'],
+    updated_at: '2026-11-29T09:00:00Z',
+    category: 'llm-evals',
+    license: { key: 'mit', name: 'MIT License', spdx_id: 'MIT' }
+  },
+  {
+    id: 'eval-15',
+    name: 'cleanlab',
+    full_name: 'cleanlab/cleanlab',
+    owner: {
+      login: 'cleanlab',
+      avatar_url: 'https://avatars.githubusercontent.com/u/90712480?v=4',
+      html_url: 'https://github.com/cleanlab'
+    },
+    description: 'Data-centric AI engine for detecting label errors, outliers, and trustworthy confidence scores in datasets & LLMs.',
+    html_url: 'https://github.com/cleanlab/cleanlab',
+    homepage: 'https://cleanlab.ai',
+    stargazers_count: 11763,
+    forks_count: 945,
+    open_issues_count: 110,
+    language: 'Python',
+    topics: ['synthetic-data', 'data-quality', 'hallucination', 'evaluation'],
+    updated_at: '2026-11-29T07:00:00Z',
+    category: 'llm-evals',
+    license: { key: 'apache-2.0', name: 'Apache License 2.0', spdx_id: 'Apache-2.0' }
+  },
   {
     id: 'vid-2',
     name: 'obs-studio',
@@ -784,6 +1108,345 @@ export const CURATED_PROJECTS: Repository[] = [
     category: 'videography-media',
     license: { key: 'gpl-2.0', name: 'GNU General Public License v2.0', spdx_id: 'GPL-2.0' }
   }
+];
+
+export const CURATED_MCP_REPOS: Repository[] = [
+  {
+    id: 'mcp-1',
+    name: 'servers',
+    full_name: 'modelcontextprotocol/servers',
+    owner: {
+      login: 'modelcontextprotocol',
+      avatar_url: 'https://avatars.githubusercontent.com/u/182288589?v=4',
+      html_url: 'https://github.com/modelcontextprotocol'
+    },
+    description: 'Model Context Protocol Reference Servers for databases, filesystems, web fetching, and developer integrations.',
+    html_url: 'https://github.com/modelcontextprotocol/servers',
+    homepage: 'https://modelcontextprotocol.io',
+    stargazers_count: 92379,
+    forks_count: 11996,
+    open_issues_count: 9,
+    language: 'TypeScript',
+    topics: ['mcp', 'mcp-server', 'model-context-protocol', 'ai-agents', 'typescript'],
+    updated_at: '2026-11-30T12:00:00Z',
+    category: 'ai-ml',
+    license: { key: 'mit', name: 'MIT License', spdx_id: 'MIT' }
+  },
+  {
+    id: 'mcp-2',
+    name: 'awesome-mcp-servers',
+    full_name: 'punkpeye/awesome-mcp-servers',
+    owner: {
+      login: 'punkpeye',
+      avatar_url: 'https://avatars.githubusercontent.com/u/108313943?v=4',
+      html_url: 'https://github.com/punkpeye'
+    },
+    description: 'A curated collection of Model Context Protocol servers across hardware GPIO, CRM tools, databases, and design tokens.',
+    html_url: 'https://github.com/punkpeye/awesome-mcp-servers',
+    homepage: 'https://glama.ai/mcp/servers',
+    stargazers_count: 98667,
+    forks_count: 21278,
+    open_issues_count: 5781,
+    language: 'TypeScript',
+    topics: ['ai', 'mcp', 'mcp-server', 'awesome'],
+    updated_at: '2026-11-30T10:00:00Z',
+    category: 'ai-ml',
+    license: { key: 'mit', name: 'MIT License', spdx_id: 'MIT' }
+  },
+  {
+    id: 'mcp-3',
+    name: 'fastmcp',
+    full_name: 'PrefectHQ/fastmcp',
+    owner: {
+      login: 'PrefectHQ',
+      avatar_url: 'https://avatars.githubusercontent.com/u/39270919?v=4',
+      html_url: 'https://github.com/PrefectHQ'
+    },
+    description: 'The fast, Pythonic way to build Model Context Protocol (MCP) servers and clients.',
+    html_url: 'https://github.com/PrefectHQ/fastmcp',
+    homepage: 'https://gofastmcp.com',
+    stargazers_count: 28818,
+    forks_count: 2150,
+    open_issues_count: 140,
+    language: 'Python',
+    topics: ['mcp', 'fastmcp', 'python', 'mcp-server', 'ai-agents'],
+    updated_at: '2026-11-30T09:00:00Z',
+    category: 'ai-ml',
+    license: { key: 'apache-2.0', name: 'Apache License 2.0', spdx_id: 'Apache-2.0' }
+  },
+  {
+    id: 'mcp-4',
+    name: 'python-sdk',
+    full_name: 'modelcontextprotocol/python-sdk',
+    owner: {
+      login: 'modelcontextprotocol',
+      avatar_url: 'https://avatars.githubusercontent.com/u/182288589?v=4',
+      html_url: 'https://github.com/modelcontextprotocol'
+    },
+    description: 'The official Python SDK for Model Context Protocol servers and clients.',
+    html_url: 'https://github.com/modelcontextprotocol/python-sdk',
+    homepage: 'https://py.sdk.modelcontextprotocol.io/',
+    stargazers_count: 25015,
+    forks_count: 4189,
+    open_issues_count: 443,
+    language: 'Python',
+    topics: ['mcp', 'mcp-client', 'mcp-server', 'python'],
+    updated_at: '2026-11-30T08:00:00Z',
+    category: 'ai-ml',
+    license: { key: 'mit', name: 'MIT License', spdx_id: 'MIT' }
+  },
+  {
+    id: 'mcp-5',
+    name: 'typescript-sdk',
+    full_name: 'modelcontextprotocol/typescript-sdk',
+    owner: {
+      login: 'modelcontextprotocol',
+      avatar_url: 'https://avatars.githubusercontent.com/u/182288589?v=4',
+      html_url: 'https://github.com/modelcontextprotocol'
+    },
+    description: 'The official TypeScript SDK for Model Context Protocol servers and clients.',
+    html_url: 'https://github.com/modelcontextprotocol/typescript-sdk',
+    homepage: 'https://ts.sdk.modelcontextprotocol.io/v2',
+    stargazers_count: 13851,
+    forks_count: 2453,
+    open_issues_count: 730,
+    language: 'TypeScript',
+    topics: ['mcp', 'mcp-client', 'mcp-server', 'typescript'],
+    updated_at: '2026-11-30T07:00:00Z',
+    category: 'ai-ml',
+    license: { key: 'mit', name: 'MIT License', spdx_id: 'MIT' }
+  },
+  {
+    id: 'mcp-6',
+    name: 'Figma-Context-MCP',
+    full_name: 'GLips/Figma-Context-MCP',
+    owner: {
+      login: 'GLips',
+      avatar_url: 'https://avatars.githubusercontent.com/u/842883?v=4',
+      html_url: 'https://github.com/GLips'
+    },
+    description: 'MCP server to provide Figma layout information and design component tokens to AI coding agents like Cursor.',
+    html_url: 'https://github.com/GLips/Figma-Context-MCP',
+    homepage: 'https://www.framelink.ai/',
+    stargazers_count: 16347,
+    forks_count: 1299,
+    open_issues_count: 30,
+    language: 'TypeScript',
+    topics: ['ai', 'cursor', 'figma', 'mcp', 'typescript'],
+    updated_at: '2026-11-29T18:00:00Z',
+    category: 'ai-ml',
+    license: { key: 'mit', name: 'MIT License', spdx_id: 'MIT' }
+  },
+  {
+    id: 'mcp-7',
+    name: 'context7',
+    full_name: 'upstash/context7',
+    owner: {
+      login: 'upstash',
+      avatar_url: 'https://avatars.githubusercontent.com/u/74989412?v=4',
+      html_url: 'https://github.com/upstash'
+    },
+    description: 'Pulls live, version-accurate library documentation directly into AI coding assistants via MCP.',
+    html_url: 'https://github.com/upstash/context7',
+    homepage: 'https://context7.com',
+    stargazers_count: 65693,
+    forks_count: 3289,
+    open_issues_count: 85,
+    language: 'TypeScript',
+    topics: ['mcp', 'mcp-server', 'llm', 'docs', 'typescript'],
+    updated_at: '2026-11-30T11:00:00Z',
+    category: 'ai-ml',
+    license: { key: 'mit', name: 'MIT License', spdx_id: 'MIT' }
+  },
+  {
+    id: 'mcp-8',
+    name: 'playwright-mcp',
+    full_name: 'microsoft/playwright-mcp',
+    owner: {
+      login: 'microsoft',
+      avatar_url: 'https://avatars.githubusercontent.com/u/6154722?v=4',
+      html_url: 'https://github.com/microsoft'
+    },
+    description: 'Official Microsoft Playwright MCP server enabling AI agents to interact with live web pages reliably.',
+    html_url: 'https://github.com/microsoft/playwright-mcp',
+    homepage: 'https://playwright.dev',
+    stargazers_count: 40349,
+    forks_count: 3516,
+    open_issues_count: 120,
+    language: 'TypeScript',
+    topics: ['mcp', 'playwright', 'browser', 'automation'],
+    updated_at: '2026-11-30T10:00:00Z',
+    category: 'ai-ml',
+    license: { key: 'apache-2.0', name: 'Apache License 2.0', spdx_id: 'Apache-2.0' }
+  },
+  {
+    id: 'mcp-9',
+    name: 'github-mcp-server',
+    full_name: 'github/github-mcp-server',
+    owner: {
+      login: 'github',
+      avatar_url: 'https://avatars.githubusercontent.com/u/9919?v=4',
+      html_url: 'https://github.com/github'
+    },
+    description: 'GitHub official MCP server for browsing issues, PRs, code scanning alerts, and repositories.',
+    html_url: 'https://github.com/github/github-mcp-server',
+    homepage: 'https://github.com/github/github-mcp-server',
+    stargazers_count: 34868,
+    forks_count: 5457,
+    open_issues_count: 240,
+    language: 'Go',
+    topics: ['github', 'mcp', 'mcp-server', 'go'],
+    updated_at: '2026-11-30T09:00:00Z',
+    category: 'ai-ml',
+    license: { key: 'mit', name: 'MIT License', spdx_id: 'MIT' }
+  },
+  {
+    id: 'mcp-10',
+    name: 'inspector',
+    full_name: 'modelcontextprotocol/inspector',
+    owner: {
+      login: 'modelcontextprotocol',
+      avatar_url: 'https://avatars.githubusercontent.com/u/182288589?v=4',
+      html_url: 'https://github.com/modelcontextprotocol'
+    },
+    description: 'Visual developer debugger and deterministic testing tool for Model Context Protocol servers.',
+    html_url: 'https://github.com/modelcontextprotocol/inspector',
+    homepage: 'https://modelcontextprotocol.io',
+    stargazers_count: 11392,
+    forks_count: 1591,
+    open_issues_count: 110,
+    language: 'TypeScript',
+    topics: ['mcp', 'debug', 'cli', 'testing'],
+    updated_at: '2026-11-29T19:00:00Z',
+    category: 'ai-ml',
+    license: { key: 'mit', name: 'MIT License', spdx_id: 'MIT' }
+  },
+  {
+    id: 'mcp-11',
+    name: 'mcp',
+    full_name: 'BrowserMCP/mcp',
+    owner: {
+      login: 'BrowserMCP',
+      avatar_url: 'https://avatars.githubusercontent.com/u/206284192?v=4',
+      html_url: 'https://github.com/BrowserMCP'
+    },
+    description: 'Automate your existing browser tab cleanly with Claude, Cursor, and coding assistants over MCP.',
+    html_url: 'https://github.com/BrowserMCP/mcp',
+    homepage: 'https://browsermcp.io',
+    stargazers_count: 7429,
+    forks_count: 613,
+    open_issues_count: 45,
+    language: 'TypeScript',
+    topics: ['mcp', 'browser-automation', 'cursor', 'claude'],
+    updated_at: '2026-11-29T16:00:00Z',
+    category: 'ai-ml',
+    license: { key: 'apache-2.0', name: 'Apache License 2.0', spdx_id: 'Apache-2.0' }
+  },
+  {
+    id: 'mcp-12',
+    name: 'mcp-atlassian',
+    full_name: 'sooperset/mcp-atlassian',
+    owner: {
+      login: 'sooperset',
+      avatar_url: 'https://avatars.githubusercontent.com/u/32061883?v=4',
+      html_url: 'https://github.com/sooperset'
+    },
+    description: 'MCP server connecting AI assistants to Confluence workspaces, Jira tickets, and CRM/ops sprints.',
+    html_url: 'https://github.com/sooperset/mcp-atlassian',
+    homepage: 'https://github.com/sooperset/mcp-atlassian',
+    stargazers_count: 6175,
+    forks_count: 1470,
+    open_issues_count: 90,
+    language: 'Python',
+    topics: ['mcp', 'jira', 'confluence', 'crm', 'atlassian'],
+    updated_at: '2026-11-29T15:00:00Z',
+    category: 'ai-ml',
+    license: { key: 'mit', name: 'MIT License', spdx_id: 'MIT' }
+  },
+  {
+    id: 'mcp-13',
+    name: 'dbhub',
+    full_name: 'bytebase/dbhub',
+    owner: {
+      login: 'bytebase',
+      avatar_url: 'https://avatars.githubusercontent.com/u/74386897?v=4',
+      html_url: 'https://github.com/bytebase'
+    },
+    description: 'Token-conscious database MCP server for Postgres, MySQL, SQL Server, Oracle, SQLite, and ClickHouse.',
+    html_url: 'https://github.com/bytebase/dbhub',
+    homepage: 'https://dbhub.ai',
+    stargazers_count: 4026,
+    forks_count: 372,
+    open_issues_count: 35,
+    language: 'TypeScript',
+    topics: ['mcp', 'database', 'sql', 'postgres', 'sqlite'],
+    updated_at: '2026-11-29T13:00:00Z',
+    category: 'ai-ml',
+    license: { key: 'mit', name: 'MIT License', spdx_id: 'MIT' }
+  },
+  {
+    id: 'mcp-14',
+    name: 'mcp-server-cloudflare',
+    full_name: 'cloudflare/mcp-server-cloudflare',
+    owner: {
+      login: 'cloudflare',
+      avatar_url: 'https://avatars.githubusercontent.com/u/314135?v=4',
+      html_url: 'https://github.com/cloudflare'
+    },
+    description: 'Cloudflare MCP servers for managing Workers, D1 databases, KV storage, and R2 buckets via AI.',
+    html_url: 'https://github.com/cloudflare/mcp-server-cloudflare',
+    homepage: 'https://developers.cloudflare.com',
+    stargazers_count: 4505,
+    forks_count: 588,
+    open_issues_count: 60,
+    language: 'TypeScript',
+    topics: ['mcp', 'cloudflare', 'database', 'cloud'],
+    updated_at: '2026-11-28T16:00:00Z',
+    category: 'ai-ml',
+    license: { key: 'apache-2.0', name: 'Apache License 2.0', spdx_id: 'Apache-2.0' }
+  },
+  {
+    id: 'mcp-15',
+    name: 'mcp',
+    full_name: 'supabase/mcp',
+    owner: {
+      login: 'supabase',
+      avatar_url: 'https://avatars.githubusercontent.com/u/54469796?v=4',
+      html_url: 'https://github.com/supabase'
+    },
+    description: 'Connect Supabase Postgres databases, Edge Functions, and auth tables safely to your AI assistants.',
+    html_url: 'https://github.com/supabase/mcp',
+    homepage: 'https://supabase.com',
+    stargazers_count: 3030,
+    forks_count: 447,
+    open_issues_count: 40,
+    language: 'TypeScript',
+    topics: ['mcp', 'supabase', 'postgres', 'database'],
+    updated_at: '2026-11-28T12:00:00Z',
+    category: 'ai-ml',
+    license: { key: 'apache-2.0', name: 'Apache License 2.0', spdx_id: 'Apache-2.0' }
+  },
+  {
+    id: 'mcp-16',
+    name: 'markdownify-mcp',
+    full_name: 'zcaceres/markdownify-mcp',
+    owner: {
+      login: 'zcaceres',
+      avatar_url: 'https://avatars.githubusercontent.com/u/10032979?v=4',
+      html_url: 'https://github.com/zcaceres'
+    },
+    description: 'Convert PDFs, webpages, slides, audio, and docs directly into clean Markdown via Model Context Protocol.',
+    html_url: 'https://github.com/zcaceres/markdownify-mcp',
+    homepage: 'https://github.com/zcaceres/markdownify-mcp',
+    stargazers_count: 3009,
+    forks_count: 253,
+    open_issues_count: 25,
+    language: 'TypeScript',
+    topics: ['mcp', 'markdown', 'claude', 'documents'],
+    updated_at: '2026-11-27T18:00:00Z',
+    category: 'ai-ml',
+    license: { key: 'mit', name: 'MIT License', spdx_id: 'MIT' }
+  },
 ];
 
 export const LANGUAGE_COLORS: Record<string, string> = {

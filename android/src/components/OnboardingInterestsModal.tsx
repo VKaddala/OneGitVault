@@ -33,6 +33,7 @@ const normalizeInterestId = (id: string): string => {
 
 const INTEREST_OPTIONS: Array<{ id: string; label: string }> = [
   { id: 'android', label: 'Android APKs' },
+  { id: 'llm-evaluation', label: 'LLM Evals & Red-Team' },
   { id: 'ai-agents', label: 'AI & Agents' },
   { id: 'ollama', label: 'Local LLMs' },
   { id: 'privacy', label: 'Privacy & Security' },

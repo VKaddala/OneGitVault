@@ -271,8 +271,8 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
             {/* About Hero Card */}
             <Box
               sx={{
-                p: 2.25,
-                borderRadius: '14px',
+                p: 2.5,
+                borderRadius: '20px',
                 bgcolor: surfaceCardBg,
                 border: `1px solid ${hairline}`,
                 display: 'flex',
@@ -343,8 +343,8 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
             {/* Release Description Card */}
             <Box
               sx={{
-                p: 2.25,
-                borderRadius: '14px',
+                p: 2.5,
+                borderRadius: '20px',
                 bgcolor: surfaceCardBg,
                 border: `1px solid ${hairline}`,
               }}

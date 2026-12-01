@@ -120,24 +120,24 @@ export const TrendingView: React.FC<TrendingViewProps> = React.memo(({
   };
 
   return (
-    <Box sx={{ px: { xs: 1.5, sm: 2 }, pt: 1, pb: 12, maxWidth: 1280, mx: 'auto', boxSizing: 'border-box' }}>
+    <Box sx={{ px: { xs: 1.75, sm: 2.5 }, pt: 1.25, pb: 12, maxWidth: 1280, mx: 'auto', boxSizing: 'border-box' }}>
       {/* Header Row: Title & Refresh Button */}
       <Box
         sx={{
           display: 'flex',
           alignItems: 'center',
           justifyContent: 'space-between',
-          mb: 1,
-          gap: 1
+          mb: 1.5,
+          gap: 1.25
         }}
       >
-        <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
-          <WhatshotIcon sx={{ color: '#ef4444', fontSize: 24 }} />
+        <Box sx={{ display: 'flex', alignItems: 'center', gap: 1.25 }}>
+          <WhatshotIcon sx={{ color: '#ef4444', fontSize: 26 }} />
           <Box>
-            <Typography variant="h6" sx={{ fontWeight: 800, fontSize: '0.975rem', lineHeight: 1.2 }}>
+            <Typography variant="h6" sx={{ fontWeight: 800, fontSize: '1.05rem', lineHeight: 1.25 }}>
               {scope === 'all' ? 'All Trending Repositories' : 'Trending Android Apps & APKs'}
             </Typography>
-            <Typography variant="caption" sx={{ color: 'text.secondary', fontWeight: 600, fontSize: '0.7rem' }}>
+            <Typography variant="caption" sx={{ color: 'text.secondary', fontWeight: 600, fontSize: '0.78rem' }}>
               {getTimeRangeLabel()} • {repos.length} repositories
             </Typography>
           </Box>
@@ -191,16 +191,16 @@ export const TrendingView: React.FC<TrendingViewProps> = React.memo(({
           sx={{
             display: 'flex',
             alignItems: 'center',
-            gap: 0.4,
+            gap: 0.5,
             bgcolor: alpha(theme.palette.text.primary, 0.04),
             border: `1px solid ${alpha(theme.palette.divider, 0.5)}`,
-            p: 0.35,
-            borderRadius: '12px',
+            p: 0.45,
+            borderRadius: '14px',
             flexShrink: 0
           }}
         >
           <Chip
-            icon={<WhatshotIcon sx={{ fontSize: '13px !important' }} />}
+            icon={<WhatshotIcon sx={{ fontSize: '15px !important' }} />}
             label="All"
             size="small"
             onClick={() => {
@@ -211,15 +211,15 @@ export const TrendingView: React.FC<TrendingViewProps> = React.memo(({
             variant={uiScope === 'all' ? 'filled' : 'outlined'}
             sx={{
               fontWeight: uiScope === 'all' ? 800 : 600,
-              fontSize: '0.68rem',
-              height: 24,
-              borderRadius: '9px',
+              fontSize: '0.78rem',
+              height: 30,
+              borderRadius: '10px',
               border: 'none',
               cursor: 'pointer'
             }}
           />
           <Chip
-            icon={<AndroidIcon sx={{ fontSize: '13px !important' }} />}
+            icon={<AndroidIcon sx={{ fontSize: '15px !important' }} />}
             label="APKs"
             size="small"
             onClick={() => {
@@ -230,9 +230,9 @@ export const TrendingView: React.FC<TrendingViewProps> = React.memo(({
             variant={uiScope === 'apk' ? 'filled' : 'outlined'}
             sx={{
               fontWeight: uiScope === 'apk' ? 800 : 600,
-              fontSize: '0.68rem',
-              height: 24,
-              borderRadius: '9px',
+              fontSize: '0.78rem',
+              height: 30,
+              borderRadius: '10px',
               border: 'none',
               cursor: 'pointer'
             }}
@@ -246,16 +246,16 @@ export const TrendingView: React.FC<TrendingViewProps> = React.memo(({
           sx={{
             display: 'flex',
             alignItems: 'center',
-            gap: 0.4,
+            gap: 0.5,
             bgcolor: alpha(theme.palette.text.primary, 0.04),
             border: `1px solid ${alpha(theme.palette.divider, 0.5)}`,
-            p: 0.35,
-            borderRadius: '12px',
+            p: 0.45,
+            borderRadius: '14px',
             flexShrink: 0
           }}
         >
           <Chip
-            icon={<TodayIcon sx={{ fontSize: '13px !important' }} />}
+            icon={<TodayIcon sx={{ fontSize: '15px !important' }} />}
             label="Today"
             size="small"
             onClick={() => {
@@ -265,16 +265,16 @@ export const TrendingView: React.FC<TrendingViewProps> = React.memo(({
             color={uiTimeRange === 'daily' ? 'primary' : 'default'}
             variant={uiTimeRange === 'daily' ? 'filled' : 'outlined'}
             sx={{
-              fontWeight: uiTimeRange === 'daily' ? 700 : 500,
-              fontSize: '0.68rem',
-              height: 24,
-              borderRadius: '9px',
+              fontWeight: uiTimeRange === 'daily' ? 700 : 600,
+              fontSize: '0.78rem',
+              height: 30,
+              borderRadius: '10px',
               border: 'none',
               cursor: 'pointer'
             }}
           />
           <Chip
-            icon={<DateRangeIcon sx={{ fontSize: '13px !important' }} />}
+            icon={<DateRangeIcon sx={{ fontSize: '15px !important' }} />}
             label="Week"
             size="small"
             onClick={() => {
@@ -284,16 +284,16 @@ export const TrendingView: React.FC<TrendingViewProps> = React.memo(({
             color={uiTimeRange === 'weekly' ? 'primary' : 'default'}
             variant={uiTimeRange === 'weekly' ? 'filled' : 'outlined'}
             sx={{
-              fontWeight: uiTimeRange === 'weekly' ? 700 : 500,
-              fontSize: '0.68rem',
-              height: 24,
-              borderRadius: '9px',
+              fontWeight: uiTimeRange === 'weekly' ? 700 : 600,
+              fontSize: '0.78rem',
+              height: 30,
+              borderRadius: '10px',
               border: 'none',
               cursor: 'pointer'
             }}
           />
           <Chip
-            icon={<CalendarMonthIcon sx={{ fontSize: '13px !important' }} />}
+            icon={<CalendarMonthIcon sx={{ fontSize: '15px !important' }} />}
             label="Month"
             size="small"
             onClick={() => {
@@ -303,10 +303,10 @@ export const TrendingView: React.FC<TrendingViewProps> = React.memo(({
             color={uiTimeRange === 'monthly' ? 'primary' : 'default'}
             variant={uiTimeRange === 'monthly' ? 'filled' : 'outlined'}
             sx={{
-              fontWeight: uiTimeRange === 'monthly' ? 700 : 500,
-              fontSize: '0.68rem',
-              height: 24,
-              borderRadius: '9px',
+              fontWeight: uiTimeRange === 'monthly' ? 700 : 600,
+              fontSize: '0.78rem',
+              height: 30,
+              borderRadius: '10px',
               border: 'none',
               cursor: 'pointer'
             }}
@@ -317,7 +317,7 @@ export const TrendingView: React.FC<TrendingViewProps> = React.memo(({
         {uiScope === 'all' && (
           <>
             <Divider orientation="vertical" flexItem sx={{ my: 0.5, opacity: 0.35 }} />
-            <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5, flexShrink: 0 }}>
+            <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.65, flexShrink: 0 }}>
               {POPULAR_LANGUAGES.map((lang) => {
                 const isSelected = uiLanguage === lang;
                 return (
@@ -332,10 +332,10 @@ export const TrendingView: React.FC<TrendingViewProps> = React.memo(({
                     color={isSelected ? 'secondary' : 'default'}
                     variant={isSelected ? 'filled' : 'outlined'}
                     sx={{
-                      fontSize: '0.68rem',
-                      fontWeight: isSelected ? 800 : 500,
-                      borderRadius: '9px',
-                      height: 24,
+                      fontSize: '0.78rem',
+                      fontWeight: isSelected ? 800 : 600,
+                      borderRadius: '11px',
+                      height: 30,
                       flexShrink: 0,
                       cursor: 'pointer'
                     }}
@@ -358,7 +358,7 @@ export const TrendingView: React.FC<TrendingViewProps> = React.memo(({
       {loading && repos.length === 0 ? (
         <Box sx={{ display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', py: 10, gap: 1.5 }}>
           <CircularProgress size={32} color="primary" />
-          <Typography variant="caption" sx={{ fontWeight: 700, color: 'text.secondary', fontSize: '0.75rem' }}>
+          <Typography variant="caption" sx={{ fontWeight: 700, color: 'text.secondary', fontSize: '0.84rem' }}>
             Fetching live trending repositories from GitHub…
           </Typography>
         </Box>
@@ -379,7 +379,7 @@ export const TrendingView: React.FC<TrendingViewProps> = React.memo(({
       ) : (
         <Grid
           container
-          spacing={isCompact ? 1 : 1.5}
+          spacing={isCompact ? 1.35 : 1.85}
           sx={{
             opacity: loading ? 0.6 : 1,
             transition: 'opacity 0.2s ease'

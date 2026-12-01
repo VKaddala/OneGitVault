@@ -10,6 +10,8 @@ import SecurityIcon from '@mui/icons-material/Security';
 import LanguageIcon from '@mui/icons-material/Language';
 import CloudQueueIcon from '@mui/icons-material/CloudQueue';
 import StorageIcon from '@mui/icons-material/Storage';
+import HubIcon from '@mui/icons-material/Hub';
+import BiotechIcon from '@mui/icons-material/Biotech';
 import { CATEGORIES } from '../data/categories';
 
 interface CategoryChipsProps {
@@ -28,6 +30,8 @@ const ICONS_MAP: Record<string, React.ReactElement> = {
   Language: <LanguageIcon sx={{ fontSize: 16 }} />,
   CloudQueue: <CloudQueueIcon sx={{ fontSize: 16 }} />,
   Storage: <StorageIcon sx={{ fontSize: 16 }} />,
+  Hub: <HubIcon sx={{ fontSize: 16 }} />,
+  Biotech: <BiotechIcon sx={{ fontSize: 16 }} />,
 };
 
 export const CategoryChips: React.FC<CategoryChipsProps> = ({

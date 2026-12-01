@@ -118,7 +118,7 @@ export const TitleBar: React.FC<TitleBarProps> = ({
     }
   };
 
-  const popularTopics = ['rust', 'deepseek', 'llm', 'agents', 'vite', 'python', 'react', 'database'];
+  const popularTopics = ['llm-evaluation', 'rust', 'deepseek', 'agents', 'vite', 'python', 'react', 'database'];
 
   const handleTitleBarClick = (e: React.MouseEvent) => {
     const target = e.target as HTMLElement;

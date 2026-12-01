@@ -1,5 +1,24 @@
 import { Repository, CategoryId, SortOption, Release } from '../types';
-import { CURATED_PROJECTS } from '../data/curatedProjects';
+import { CURATED_PROJECTS, CURATED_MCP_REPOS } from '../data/curatedProjects';
+
+const MCP_TOPICS_SET = new Set(['mcp', 'mcp-server', 'mcp-client', 'model-context-protocol', 'fastmcp']);
+
+/**
+ * Identifies Model Context Protocol (MCP) repositories so they are scoped exclusively to AI Lab.
+ */
+export function isMcpRepository(repo: {
+  name?: string;
+  full_name?: string;
+  description?: string | null;
+  topics?: string[];
+}): boolean {
+  const topics = repo.topics || [];
+  if (topics.some((t) => MCP_TOPICS_SET.has(t.toLowerCase()))) return true;
+  const ident = `${repo.full_name || ''} ${repo.name || ''}`.toLowerCase();
+  if (/(^|[\/_-])(fastmcp|mcp|mcp-server)([\/_-]|$)/i.test(ident)) return true;
+  if (/\bmodel context protocol\b/i.test(repo.description || '')) return true;
+  return false;
+}
 
 const CACHE_PREFIX = 'onegitvault_cache_v1_';
 const TOKEN_KEY = 'onegitvault_github_pat';
@@ -391,6 +410,9 @@ export function buildSearchQuery(
     case 'ai-ml':
       qParts.push('ai machine-learning OR deep-learning OR llm');
       break;
+    case 'llm-evals':
+      qParts.push('llm-evaluation OR prompt-injection OR synthetic-data OR red-teaming in:name,description,topics');
+      break;
     case 'web-frameworks':
       qParts.push('web react OR vue OR svelte OR angular OR frontend');
       break;
@@ -478,10 +500,11 @@ export async function fetchRepositories(
       if (cachedStr) {
         const cached = JSON.parse(cachedStr);
         if (Date.now() - (cached.timestamp || 0) < CACHE_TTL_MS && Array.isArray(cached.repositories) && cached.repositories.length > 0) {
+          const cleanCached = cached.repositories.filter((r: Repository) => !isMcpRepository(r));
           return {
-            repositories: cached.repositories,
+            repositories: cleanCached,
             isOfflineFallback: false,
-            totalCount: cached.totalCount || cached.repositories.length,
+            totalCount: cached.totalCount || cleanCached.length,
             hasMore: cached.hasMore ?? (page * perPage < (cached.totalCount || 0)),
             page,
           };
@@ -532,34 +555,36 @@ export async function fetchRepositories(
     const totalCount = data.total_count || 0;
     const items = data.items || [];
 
-    const mapped: Repository[] = items.map((item: any) => ({
-      id: item.id,
-      name: item.name,
-      full_name: item.full_name,
-      owner: {
-        login: item.owner?.login || '',
-        avatar_url: item.owner?.avatar_url || '',
-        html_url: item.owner?.html_url || '',
-      },
-      description: item.description,
-      html_url: item.html_url,
-      homepage: item.homepage,
-      stargazers_count: item.stargazers_count,
-      forks_count: item.forks_count,
-      open_issues_count: item.open_issues_count,
-      language: item.language,
-      topics: item.topics || [],
-      updated_at: item.updated_at,
-      created_at: item.created_at,
-      category: category,
-      license: item.license
-        ? {
-            key: item.license.key,
-            name: item.license.name,
-            spdx_id: item.license.spdx_id,
-          }
-        : null,
-    }));
+    const mapped: Repository[] = items
+      .map((item: any) => ({
+        id: item.id,
+        name: item.name,
+        full_name: item.full_name,
+        owner: {
+          login: item.owner?.login || '',
+          avatar_url: item.owner?.avatar_url || '',
+          html_url: item.owner?.html_url || '',
+        },
+        description: item.description,
+        html_url: item.html_url,
+        homepage: item.homepage,
+        stargazers_count: item.stargazers_count,
+        forks_count: item.forks_count,
+        open_issues_count: item.open_issues_count,
+        language: item.language,
+        topics: item.topics || [],
+        updated_at: item.updated_at,
+        created_at: item.created_at,
+        category: category,
+        license: item.license
+          ? {
+              key: item.license.key,
+              name: item.license.name,
+              spdx_id: item.license.spdx_id,
+            }
+          : null,
+      }))
+      .filter((r: Repository) => !isMcpRepository(r));
 
     const hasMore = items.length === perPage && page * perPage < Math.min(totalCount, 1000);
 
@@ -881,4 +906,214 @@ export async function fetchTrendingRepositories(
     fallback = fallback.filter((r) => r.language?.toLowerCase() === language.toLowerCase());
   }
   return fallback.slice(0, 20);
+}
+
+function mapGitHubRepoItem(item: any, category: CategoryId = 'ai-ml'): Repository {
+  return {
+    id: item.id,
+    name: item.name,
+    full_name: item.full_name,
+    owner: {
+      login: item.owner?.login || '',
+      avatar_url: item.owner?.avatar_url || '',
+      html_url: item.owner?.html_url || '',
+    },
+    description: item.description,
+    html_url: item.html_url,
+    homepage: item.homepage,
+    stargazers_count: item.stargazers_count,
+    forks_count: item.forks_count,
+    open_issues_count: item.open_issues_count,
+    language: item.language,
+    topics: item.topics || [],
+    updated_at: item.updated_at,
+    created_at: item.created_at,
+    category,
+    license: item.license
+      ? {
+          key: item.license.key,
+          name: item.license.name,
+          spdx_id: item.license.spdx_id,
+        }
+      : null,
+  };
+}
+
+async function fetchAiLabScopedSearch(
+  cacheScope: string,
+  baseQuery: string,
+  sortBy: 'stars' | 'updated',
+  page: number,
+  perPage: number,
+  category: CategoryId,
+  filterFallback: () => Repository[]
+): Promise<FetchResult> {
+  const cacheKey = `${CACHE_PREFIX}${cacheScope}_${baseQuery}_${sortBy}_${page}_${perPage}`;
+  try {
+    const cachedStr = localStorage.getItem(cacheKey);
+    if (cachedStr) {
+      const cached = JSON.parse(cachedStr);
+      if (Date.now() - (cached.timestamp || 0) < CACHE_TTL_MS && Array.isArray(cached.repositories) && cached.repositories.length > 0) {
+        return {
+          repositories: cached.repositories,
+          isOfflineFallback: false,
+          totalCount: cached.totalCount || cached.repositories.length,
+          hasMore: Boolean(cached.hasMore),
+          page,
+        };
+      }
+    }
+  } catch {}
+
+  const url = `https://api.github.com/search/repositories?q=${encodeURIComponent(baseQuery)}&sort=${sortBy}&order=desc&per_page=${perPage}&page=${page}`;
+  try {
+    const controller = new AbortController();
+    const timeoutId = setTimeout(() => controller.abort(), 9000);
+    const res = await fetchGitHubWithAuthFallback(url, { signal: controller.signal });
+    clearTimeout(timeoutId);
+
+    if (res.ok) {
+      const data = await res.json();
+      const totalCount = data.total_count || 0;
+      const items = data.items || [];
+      const mapped = items.map((item: any) => mapGitHubRepoItem(item, category));
+      const hasMore = items.length === perPage && page * perPage < Math.min(totalCount, 1000);
+
+      try {
+        localStorage.setItem(
+          cacheKey,
+          JSON.stringify({ repositories: mapped, totalCount, hasMore, timestamp: Date.now() })
+        );
+      } catch {}
+
+      return {
+        repositories: mapped,
+        isOfflineFallback: false,
+        totalCount,
+        hasMore,
+        page,
+      };
+    }
+  } catch (e) {
+    console.warn(`AI Lab search (${cacheScope}) failed, using curated fallback:`, e);
+  }
+
+  const fallback = filterFallback();
+  return {
+    repositories: page === 1 ? fallback : [],
+    isOfflineFallback: true,
+    totalCount: fallback.length,
+    hasMore: false,
+    page,
+  };
+}
+
+/**
+ * Dedicated GitHub repository fetcher strictly for AI Lab's MCP Hub section.
+ * MCP repositories are surfaced exclusively inside AI Lab rather than Explore.
+ */
+export async function fetchAiLabMcpRepositories(
+  domainFilter: 'all' | 'database' | 'hardware' | 'crm' | 'figma' | 'fastmcp' = 'all',
+  searchQuery: string = '',
+  sortBy: 'stars' | 'updated' = 'stars',
+  page: number = 1,
+  perPage: number = 24
+): Promise<FetchResult> {
+  let baseQuery = 'mcp OR fastmcp OR model-context-protocol in:name,description,topics stars:>=50';
+  if (searchQuery.trim()) {
+    const clean = searchQuery.trim().replace(/[^\w\s./-]/g, '');
+    baseQuery = `${clean} mcp OR ${clean} fastmcp in:name,description,topics`;
+  } else {
+    switch (domainFilter) {
+      case 'database':
+        baseQuery = 'mcp database OR mcp sqlite OR mcp duckdb OR mcp postgres in:name,description,topics';
+        break;
+      case 'hardware':
+        baseQuery = 'mcp raspberry OR mcp arduino OR mcp gpio OR mcp serial in:name,description,topics';
+        break;
+      case 'crm':
+        baseQuery = 'mcp crm OR mcp salesforce OR mcp hubspot OR mcp jira in:name,description,topics';
+        break;
+      case 'figma':
+        baseQuery = 'mcp figma OR mcp design tokens in:name,description,topics';
+        break;
+      case 'fastmcp':
+        baseQuery = 'fastmcp in:name,description,topics';
+        break;
+      case 'all':
+      default:
+        break;
+    }
+  }
+
+  return fetchAiLabScopedSearch('ailab_mcp', baseQuery, sortBy, page, perPage, 'ai-ml', () => {
+    let list = [...CURATED_MCP_REPOS];
+    if (searchQuery.trim()) {
+      const q = searchQuery.toLowerCase().trim();
+      return list.filter(
+        (r) =>
+          r.full_name.toLowerCase().includes(q) ||
+          (r.description && r.description.toLowerCase().includes(q)) ||
+          r.topics.some((t) => t.toLowerCase().includes(q))
+      );
+    }
+    if (domainFilter === 'database') list = list.filter((r) => /sql|db|postgres|supabase/i.test(`${r.name} ${r.description || ''} ${r.topics.join(' ')}`));
+    else if (domainFilter === 'crm') list = list.filter((r) => /jira|atlassian|github|cloudflare|crm/i.test(`${r.name} ${r.description || ''}`));
+    else if (domainFilter === 'figma') list = list.filter((r) => /figma|design/i.test(`${r.name} ${r.description || ''}`));
+    else if (domainFilter === 'fastmcp') list = list.filter((r) => /fastmcp|python/i.test(`${r.name} ${r.language || ''} ${r.description || ''}`));
+    return list.length > 0 ? list : CURATED_MCP_REPOS;
+  });
+}
+
+/**
+ * Dedicated live GitHub repository fetcher for AI Lab's AI Testing & Safety section.
+ */
+export async function fetchAiLabEvalRepositories(
+  evalFilter: 'all' | 'security' | 'rag' | 'synthetic' | 'guardrails' = 'all',
+  searchQuery: string = '',
+  sortBy: 'stars' | 'updated' = 'stars',
+  page: number = 1,
+  perPage: number = 24
+): Promise<FetchResult> {
+  let baseQuery = 'llm-evaluation OR prompt-injection OR synthetic-data OR llm-safety in:name,description,topics stars:>=50';
+  if (searchQuery.trim()) {
+    const clean = searchQuery.trim().replace(/[^\w\s./-]/g, '');
+    baseQuery = `${clean} llm evaluation OR ${clean} guardrails OR ${clean} prompt in:name,description,topics`;
+  } else {
+    switch (evalFilter) {
+      case 'security':
+        baseQuery = 'prompt-injection OR llm-security OR red-teaming llm in:name,description,topics';
+        break;
+      case 'rag':
+        baseQuery = 'llm-evaluation OR rag evaluation OR hallucination benchmark in:name,description,topics';
+        break;
+      case 'synthetic':
+        baseQuery = 'synthetic-data llm OR distilabel OR dataset generation llm in:name,description,topics';
+        break;
+      case 'guardrails':
+        baseQuery = 'llm guardrails OR llm observability OR ai safety in:name,description,topics';
+        break;
+      case 'all':
+      default:
+        break;
+    }
+  }
+
+  return fetchAiLabScopedSearch('ailab_eval', baseQuery, sortBy, page, perPage, 'llm-evals', () => {
+    let list = CURATED_PROJECTS.filter((r) => r.category === 'llm-evals');
+    if (searchQuery.trim()) {
+      const q = searchQuery.toLowerCase().trim();
+      return list.filter(
+        (r) =>
+          r.full_name.toLowerCase().includes(q) ||
+          (r.description && r.description.toLowerCase().includes(q)) ||
+          r.topics.some((t) => t.toLowerCase().includes(q))
+      );
+    }
+    if (evalFilter === 'security') list = list.filter((r) => /security|injection|red-team|garak|jailbreak|guard/i.test(`${r.name} ${r.description || ''} ${r.topics.join(' ')}`));
+    else if (evalFilter === 'rag') list = list.filter((r) => /rag|eval|bench|dspy|faithfulness|hallucination/i.test(`${r.name} ${r.description || ''}`));
+    else if (evalFilter === 'synthetic') list = list.filter((r) => /synthetic|data|cleanlab|ragas|distilabel/i.test(`${r.name} ${r.description || ''} ${r.topics.join(' ')}`));
+    else if (evalFilter === 'guardrails') list = list.filter((r) => /guardrail|observability|langfuse|phoenix|trulens/i.test(`${r.name} ${r.description || ''}`));
+    return list;
+  });
 }

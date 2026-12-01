@@ -1,10 +1,10 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { Box, Typography, Badge, useTheme, alpha } from '@mui/material';
-import AndroidIcon from '@mui/icons-material/Android';
 import WhatshotIcon from '@mui/icons-material/Whatshot';
 import AutoAwesomeIcon from '@mui/icons-material/AutoAwesome';
 import BookmarksIcon from '@mui/icons-material/Bookmarks';
 import ExploreIcon from '@mui/icons-material/Explore';
+import BiotechIcon from '@mui/icons-material/Biotech';
 import { triggerHaptic } from '../utils/haptics';
 
 interface BottomNavProps {
@@ -21,16 +21,18 @@ export const BottomNav: React.FC<BottomNavProps> = React.memo(({
   visible = true
 }) => {
   const theme = useTheme();
-  const [optimisticTab, setOptimisticTab] = useState<string>(currentTab);
+  const normalizedTab = currentTab === 'apks' || currentTab === 'explore' ? 'discover' : currentTab;
+  const [optimisticTab, setOptimisticTab] = useState<string>(normalizedTab);
 
   useEffect(() => {
-    setOptimisticTab(currentTab);
-  }, [currentTab]);
+    setOptimisticTab(normalizedTab);
+  }, [normalizedTab]);
 
   const TABS = useMemo(() => [
-    { id: 'apks', label: 'APK', icon: <AndroidIcon sx={{ fontSize: 20 }} /> },
+    { id: 'discover', label: 'Discover', icon: <ExploreIcon sx={{ fontSize: 20 }} /> },
     { id: 'trending', label: 'Trending', icon: <WhatshotIcon sx={{ fontSize: 20 }} /> },
     { id: 'spotlight', label: 'Spotlight', icon: <AutoAwesomeIcon sx={{ fontSize: 20 }} /> },
+    { id: 'ai-lab', label: 'AI Lab', icon: <BiotechIcon sx={{ fontSize: 19 }} /> },
     {
       id: 'vault',
       label: 'Vault',
@@ -41,16 +43,16 @@ export const BottomNav: React.FC<BottomNavProps> = React.memo(({
           max={99}
           sx={{
             '& .MuiBadge-badge': {
-              fontSize: '0.6rem',
-              height: 16,
-              minWidth: 16,
-              px: 0.4,
+              fontSize: '0.68rem',
+              height: 18,
+              minWidth: 18,
+              px: 0.5,
               fontWeight: 800,
               bgcolor: theme.palette.primary.main,
               color: theme.palette.primary.contrastText,
               boxShadow: `0 2px 6px ${alpha(theme.palette.primary.main, 0.45)}`,
               top: 2,
-              right: -3
+              right: -4
             }
           }}
         >
@@ -58,7 +60,6 @@ export const BottomNav: React.FC<BottomNavProps> = React.memo(({
         </Badge>
       )
     },
-    { id: 'explore', label: 'Explore', icon: <ExploreIcon sx={{ fontSize: 19 }} /> },
   ], [vaultCount, theme.palette.primary.main, theme.palette.primary.contrastText]);
 
   if (!visible) return null;
@@ -75,10 +76,10 @@ export const BottomNav: React.FC<BottomNavProps> = React.memo(({
         bottom: 'calc(max(env(safe-area-inset-bottom, 0px), 4px) + 6px)',
         left: '50%',
         transform: 'translateX(-50%) translateZ(0)',
-        width: 'calc(100% - 24px)',
-        maxWidth: 410,
-        height: 62,
-        borderRadius: '31px',
+        width: 'calc(100% - 20px)',
+        maxWidth: 420,
+        height: 66,
+        borderRadius: '33px',
         bgcolor: theme.palette.mode === 'dark'
           ? alpha(theme.palette.background.paper, 0.96)
           : alpha(theme.palette.background.paper, 0.98),
@@ -100,10 +101,10 @@ export const BottomNav: React.FC<BottomNavProps> = React.memo(({
       <Box
         sx={{
           position: 'absolute',
-          top: 5,
+          top: 6,
           left: 6,
           width: 'calc((100% - 12px) / 5)',
-          height: 52,
+          height: 54,
           display: 'flex',
           alignItems: 'center',
           justifyContent: 'center',
@@ -191,7 +192,7 @@ export const BottomNav: React.FC<BottomNavProps> = React.memo(({
             <Typography
               variant="caption"
               sx={{
-                fontSize: '0.64rem',
+                fontSize: '0.73rem',
                 fontWeight: isSelected ? 800 : 600,
                 lineHeight: 1.15,
                 mt: '1px',

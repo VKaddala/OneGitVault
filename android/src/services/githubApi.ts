@@ -7,6 +7,25 @@ const BASE_URL = 'https://api.github.com';
 const TOKEN_KEY = 'onegitvault_github_pat';
 const LEGACY_TOKEN_KEY = 'onegitvault_android_token';
 
+const MCP_TOPICS_SET = new Set(['mcp', 'mcp-server', 'mcp-client', 'model-context-protocol', 'fastmcp']);
+
+/**
+ * Identifies Model Context Protocol (MCP) repositories so they remain scoped to AI Lab.
+ */
+export function isMcpRepository(repo: {
+  name?: string;
+  full_name?: string;
+  description?: string | null;
+  topics?: string[];
+}): boolean {
+  const topics = repo.topics || [];
+  if (topics.some((t) => MCP_TOPICS_SET.has(t.toLowerCase()))) return true;
+  const ident = `${repo.full_name || ''} ${repo.name || ''}`.toLowerCase();
+  if (/(^|[\/_-])(fastmcp|mcp|mcp-server)([\/_-]|$)/i.test(ident)) return true;
+  if (/\bmodel context protocol\b/i.test(repo.description || '')) return true;
+  return false;
+}
+
 const USER_CACHE_KEY = 'onegitvault_cached_user_profile';
 
 export interface GitHubUserProfile {
@@ -630,6 +649,7 @@ function queryLocalCachedRepositories(
     }
   } catch {}
   if (isApkTab || searchQuery.trim()) addItems(CURATED_ANDROID_APKS);
+  if (!isApkTab || searchQuery.trim()) addItems(CURATED_GLOBAL_REPOS);
 
   let items = Array.from(poolMap.values());
 
@@ -640,6 +660,8 @@ function queryLocalCachedRepositories(
         (r.topics && r.topics.some((t) => /android|apk/i.test(t))) ||
         /android|apk/i.test(r.description || '')
     );
+  } else {
+    items = items.filter((r) => !isMcpRepository(r));
   }
 
   if (minStars > 0) {
@@ -697,6 +719,9 @@ function buildRateLimitCachedFallback(
   if (exactCached && exactCached.repositories.length > 0) {
     return {
       ...exactCached,
+      repositories: isApkTab
+        ? exactCached.repositories
+        : exactCached.repositories.filter((r) => !isMcpRepository(r)),
       page,
       isRateLimit: true,
       fromCache: true,
@@ -748,7 +773,12 @@ export async function fetchRepositories(
   if (!forceRefresh) {
     const memCached = repoSearchMemoryCache.get(cacheKey);
     if (memCached && Date.now() - memCached.timestamp < REPO_CACHE_TTL_MS) {
-      return memCached.data;
+      return {
+        ...memCached.data,
+        repositories: isApkTab
+          ? memCached.data.repositories
+          : memCached.data.repositories.filter((r) => !isMcpRepository(r)),
+      };
     }
 
     try {
@@ -757,8 +787,14 @@ export async function fetchRepositories(
         const parsed = JSON.parse(localStr);
         const ts = parsed.timestamp || 0;
         if (Date.now() - ts < REPO_CACHE_TTL_MS && Array.isArray(parsed.repositories) && parsed.repositories.length > 0) {
-          setBoundedMapEntry(repoSearchMemoryCache, cacheKey, { data: parsed, timestamp: ts }, 30);
-          return parsed;
+          const cleanParsed: FetchRepositoriesResult = {
+            ...parsed,
+            repositories: isApkTab
+              ? parsed.repositories
+              : parsed.repositories.filter((r: Repository) => !isMcpRepository(r)),
+          };
+          setBoundedMapEntry(repoSearchMemoryCache, cacheKey, { data: cleanParsed, timestamp: ts }, 30);
+          return cleanParsed;
         }
       }
     } catch {}
@@ -784,7 +820,13 @@ export async function fetchRepositories(
 
         const staleExact = getStaleCachedSearchResult(cacheKey);
         if (staleExact) {
-          return { ...staleExact, fromCache: true };
+          return {
+            ...staleExact,
+            repositories: isApkTab
+              ? staleExact.repositories
+              : staleExact.repositories.filter((r) => !isMcpRepository(r)),
+            fromCache: true,
+          };
         }
 
         if (res.status === 422) {
@@ -815,13 +857,14 @@ export async function fetchRepositories(
 
       const data = await res.json();
       const totalCount = data.total_count || 0;
-      const items: Repository[] = (data.items || []).map((item: any) => ({
+      const mappedItems: Repository[] = (data.items || []).map((item: any) => ({
         ...item,
         has_apks: isApkTab || (item.topics && (item.topics.includes('apk') || item.topics.includes('android-app') || item.topics.includes('android')))
       }));
+      const items = isApkTab ? mappedItems : mappedItems.filter((r) => !isMcpRepository(r));
 
       const maxSearchable = Math.min(totalCount, 1000);
-      const hasMore = items.length >= perPage && (page * perPage < maxSearchable);
+      const hasMore = mappedItems.length >= perPage && (page * perPage < maxSearchable);
 
       const result: FetchRepositoriesResult = {
         repositories: items,
@@ -840,18 +883,28 @@ export async function fetchRepositories(
       try {
         const cached = localStorage.getItem(cacheKey);
         if (cached) {
-          return JSON.parse(cached);
+          const parsed = JSON.parse(cached);
+          if (Array.isArray(parsed?.repositories)) {
+            return {
+              ...parsed,
+              repositories: isApkTab
+                ? parsed.repositories
+                : parsed.repositories.filter((r: Repository) => !isMcpRepository(r)),
+            };
+          }
         }
       } catch {}
 
       if (searchQuery.trim()) {
         const qLower = searchQuery.toLowerCase().trim();
-        const matches = CURATED_ANDROID_APKS.filter(
+        const searchPool = isApkTab ? CURATED_ANDROID_APKS : CURATED_GLOBAL_REPOS;
+        const matches = searchPool.filter(
           (r) =>
-            r.name.toLowerCase().includes(qLower) ||
-            r.full_name.toLowerCase().includes(qLower) ||
-            (r.description && r.description.toLowerCase().includes(qLower)) ||
-            (r.topics && r.topics.some((t) => t.toLowerCase().includes(qLower)))
+            !(!isApkTab && isMcpRepository(r)) &&
+            (r.name.toLowerCase().includes(qLower) ||
+              r.full_name.toLowerCase().includes(qLower) ||
+              (r.description && r.description.toLowerCase().includes(qLower)) ||
+              (r.topics && r.topics.some((t) => t.toLowerCase().includes(qLower))))
         );
         if (matches.length > 0) {
           return {
@@ -862,12 +915,23 @@ export async function fetchRepositories(
           };
         }
       }
-      if (page === 1 && isApkTab) {
+      if (page === 1) {
+        if (isApkTab) {
+          return {
+            repositories: CURATED_ANDROID_APKS,
+            totalCount: CURATED_ANDROID_APKS.length,
+            hasMore: false,
+            page: 1
+          };
+        }
+        const localGlobal = queryLocalCachedRepositories(categoryId, searchQuery, sortParam, minStars, false);
+        const fallbackGlobal = localGlobal.length > 0 ? localGlobal : CURATED_GLOBAL_REPOS;
         return {
-          repositories: CURATED_ANDROID_APKS,
-          totalCount: CURATED_ANDROID_APKS.length,
+          repositories: fallbackGlobal.slice(0, 60),
+          totalCount: fallbackGlobal.length,
           hasMore: false,
-          page: 1
+          page: 1,
+          fromCache: true,
         };
       }
       return {
@@ -1804,4 +1868,582 @@ export async function searchSmartGitHub(rawQuery: string): Promise<{
     isRateLimit: repoRes.isRateLimit,
     fromCache: repoRes.fromCache,
   };
+}
+
+export const CURATED_MCP_REPOS: Repository[] = [
+  {
+    id: 890668799,
+    name: 'servers',
+    full_name: 'modelcontextprotocol/servers',
+    description: 'Model Context Protocol Reference Servers for databases, filesystems, web fetching, and developer integrations.',
+    html_url: 'https://github.com/modelcontextprotocol/servers',
+    clone_url: 'https://github.com/modelcontextprotocol/servers.git',
+    default_branch: 'main',
+    stargazers_count: 92379,
+    forks_count: 11996,
+    open_issues_count: 9,
+    watchers_count: 92379,
+    language: 'TypeScript',
+    topics: ['mcp', 'mcp-server', 'model-context-protocol', 'ai-agents', 'typescript'],
+    updated_at: '2026-11-30T12:00:00Z',
+    created_at: '2024-11-18T00:00:00Z',
+    pushed_at: '2026-11-30T12:00:00Z',
+    owner: {
+      login: 'modelcontextprotocol',
+      avatar_url: 'https://avatars.githubusercontent.com/u/182288589?v=4',
+      html_url: 'https://github.com/modelcontextprotocol',
+    },
+    license: { key: 'mit', name: 'MIT License', spdx_id: 'MIT' },
+  },
+  {
+    id: 896335270,
+    name: 'awesome-mcp-servers',
+    full_name: 'punkpeye/awesome-mcp-servers',
+    description: 'A curated collection of Model Context Protocol servers across hardware GPIO, CRM tools, databases, and design tokens.',
+    html_url: 'https://github.com/punkpeye/awesome-mcp-servers',
+    clone_url: 'https://github.com/punkpeye/awesome-mcp-servers.git',
+    default_branch: 'main',
+    stargazers_count: 98667,
+    forks_count: 21278,
+    open_issues_count: 5781,
+    watchers_count: 98667,
+    language: 'TypeScript',
+    topics: ['ai', 'mcp', 'mcp-server', 'awesome'],
+    updated_at: '2026-11-30T10:00:00Z',
+    created_at: '2024-11-30T00:00:00Z',
+    pushed_at: '2026-11-30T10:00:00Z',
+    owner: {
+      login: 'punkpeye',
+      avatar_url: 'https://avatars.githubusercontent.com/u/108313943?v=4',
+      html_url: 'https://github.com/punkpeye',
+    },
+    license: { key: 'mit', name: 'MIT License', spdx_id: 'MIT' },
+  },
+  {
+    id: 288180001,
+    name: 'fastmcp',
+    full_name: 'PrefectHQ/fastmcp',
+    description: 'The fast, Pythonic way to build Model Context Protocol (MCP) servers and clients.',
+    html_url: 'https://github.com/PrefectHQ/fastmcp',
+    clone_url: 'https://github.com/PrefectHQ/fastmcp.git',
+    default_branch: 'main',
+    stargazers_count: 28818,
+    forks_count: 2150,
+    open_issues_count: 140,
+    watchers_count: 28818,
+    language: 'Python',
+    topics: ['mcp', 'fastmcp', 'python', 'mcp-server', 'ai-agents'],
+    updated_at: '2026-11-30T09:00:00Z',
+    created_at: '2024-11-28T00:00:00Z',
+    pushed_at: '2026-11-30T09:00:00Z',
+    owner: {
+      login: 'PrefectHQ',
+      avatar_url: 'https://avatars.githubusercontent.com/u/39270919?v=4',
+      html_url: 'https://github.com/PrefectHQ',
+    },
+    license: { key: 'apache-2.0', name: 'Apache License 2.0', spdx_id: 'Apache-2.0' },
+  },
+  {
+    id: 862584018,
+    name: 'python-sdk',
+    full_name: 'modelcontextprotocol/python-sdk',
+    description: 'The official Python SDK for Model Context Protocol servers and clients.',
+    html_url: 'https://github.com/modelcontextprotocol/python-sdk',
+    clone_url: 'https://github.com/modelcontextprotocol/python-sdk.git',
+    default_branch: 'main',
+    stargazers_count: 25015,
+    forks_count: 4189,
+    open_issues_count: 443,
+    watchers_count: 25015,
+    language: 'Python',
+    topics: ['mcp', 'mcp-client', 'mcp-server', 'python'],
+    updated_at: '2026-11-30T08:00:00Z',
+    created_at: '2024-09-24T00:00:00Z',
+    pushed_at: '2026-11-30T08:00:00Z',
+    owner: {
+      login: 'modelcontextprotocol',
+      avatar_url: 'https://avatars.githubusercontent.com/u/182288589?v=4',
+      html_url: 'https://github.com/modelcontextprotocol',
+    },
+    license: { key: 'mit', name: 'MIT License', spdx_id: 'MIT' },
+  },
+  {
+    id: 862578138,
+    name: 'typescript-sdk',
+    full_name: 'modelcontextprotocol/typescript-sdk',
+    description: 'The official TypeScript SDK for Model Context Protocol servers and clients.',
+    html_url: 'https://github.com/modelcontextprotocol/typescript-sdk',
+    clone_url: 'https://github.com/modelcontextprotocol/typescript-sdk.git',
+    default_branch: 'main',
+    stargazers_count: 13851,
+    forks_count: 2453,
+    open_issues_count: 730,
+    watchers_count: 13851,
+    language: 'TypeScript',
+    topics: ['mcp', 'mcp-client', 'mcp-server', 'typescript'],
+    updated_at: '2026-11-30T07:00:00Z',
+    created_at: '2024-09-24T00:00:00Z',
+    pushed_at: '2026-11-30T07:00:00Z',
+    owner: {
+      login: 'modelcontextprotocol',
+      avatar_url: 'https://avatars.githubusercontent.com/u/182288589?v=4',
+      html_url: 'https://github.com/modelcontextprotocol',
+    },
+    license: { key: 'mit', name: 'MIT License', spdx_id: 'MIT' },
+  },
+  {
+    id: 931892749,
+    name: 'Figma-Context-MCP',
+    full_name: 'GLips/Figma-Context-MCP',
+    description: 'MCP server to provide Figma layout information and design component tokens to AI coding agents like Cursor.',
+    html_url: 'https://github.com/GLips/Figma-Context-MCP',
+    clone_url: 'https://github.com/GLips/Figma-Context-MCP.git',
+    default_branch: 'main',
+    stargazers_count: 16347,
+    forks_count: 1299,
+    open_issues_count: 30,
+    watchers_count: 16347,
+    language: 'TypeScript',
+    topics: ['ai', 'cursor', 'figma', 'mcp', 'typescript'],
+    updated_at: '2026-11-29T18:00:00Z',
+    created_at: '2025-02-12T00:00:00Z',
+    pushed_at: '2026-11-29T18:00:00Z',
+    owner: { login: 'GLips', avatar_url: 'https://avatars.githubusercontent.com/u/842883?v=4', html_url: 'https://github.com/GLips' },
+    license: { key: 'mit', name: 'MIT License', spdx_id: 'MIT' },
+  },
+  {
+    id: 955620917,
+    name: 'context7',
+    full_name: 'upstash/context7',
+    description: 'Pulls live, version-accurate library documentation directly into AI coding assistants via MCP.',
+    html_url: 'https://github.com/upstash/context7',
+    clone_url: 'https://github.com/upstash/context7.git',
+    default_branch: 'main',
+    stargazers_count: 65693,
+    forks_count: 3289,
+    open_issues_count: 85,
+    watchers_count: 65693,
+    language: 'TypeScript',
+    topics: ['mcp', 'mcp-server', 'llm', 'docs', 'typescript'],
+    updated_at: '2026-11-30T11:00:00Z',
+    created_at: '2025-03-25T00:00:00Z',
+    pushed_at: '2026-11-30T11:00:00Z',
+    owner: { login: 'upstash', avatar_url: 'https://avatars.githubusercontent.com/u/74989412?v=4', html_url: 'https://github.com/upstash' },
+    license: { key: 'mit', name: 'MIT License', spdx_id: 'MIT' },
+  },
+  {
+    id: 952688112,
+    name: 'playwright-mcp',
+    full_name: 'microsoft/playwright-mcp',
+    description: 'Official Microsoft Playwright MCP server enabling AI agents to interact with live web pages reliably.',
+    html_url: 'https://github.com/microsoft/playwright-mcp',
+    clone_url: 'https://github.com/microsoft/playwright-mcp.git',
+    default_branch: 'main',
+    stargazers_count: 40349,
+    forks_count: 3516,
+    open_issues_count: 120,
+    watchers_count: 40349,
+    language: 'TypeScript',
+    topics: ['mcp', 'playwright', 'browser', 'automation'],
+    updated_at: '2026-11-30T10:00:00Z',
+    created_at: '2025-03-21T00:00:00Z',
+    pushed_at: '2026-11-30T10:00:00Z',
+    owner: { login: 'microsoft', avatar_url: 'https://avatars.githubusercontent.com/u/6154722?v=4', html_url: 'https://github.com/microsoft' },
+    license: { key: 'apache-2.0', name: 'Apache License 2.0', spdx_id: 'Apache-2.0' },
+  },
+  {
+    id: 942771284,
+    name: 'github-mcp-server',
+    full_name: 'github/github-mcp-server',
+    description: 'GitHub official MCP server for browsing issues, PRs, code scanning alerts, and repositories.',
+    html_url: 'https://github.com/github/github-mcp-server',
+    clone_url: 'https://github.com/github/github-mcp-server.git',
+    default_branch: 'main',
+    stargazers_count: 34868,
+    forks_count: 5457,
+    open_issues_count: 240,
+    watchers_count: 34868,
+    language: 'Go',
+    topics: ['github', 'mcp', 'mcp-server', 'go'],
+    updated_at: '2026-11-30T09:00:00Z',
+    created_at: '2025-03-04T00:00:00Z',
+    pushed_at: '2026-11-30T09:00:00Z',
+    owner: { login: 'github', avatar_url: 'https://avatars.githubusercontent.com/u/9919?v=4', html_url: 'https://github.com/github' },
+    license: { key: 'mit', name: 'MIT License', spdx_id: 'MIT' },
+  },
+  {
+    id: 867337374,
+    name: 'inspector',
+    full_name: 'modelcontextprotocol/inspector',
+    description: 'Visual developer debugger and deterministic testing tool for Model Context Protocol servers.',
+    html_url: 'https://github.com/modelcontextprotocol/inspector',
+    clone_url: 'https://github.com/modelcontextprotocol/inspector.git',
+    default_branch: 'main',
+    stargazers_count: 11392,
+    forks_count: 1591,
+    open_issues_count: 110,
+    watchers_count: 11392,
+    language: 'TypeScript',
+    topics: ['mcp', 'debug', 'cli', 'testing'],
+    updated_at: '2026-11-29T19:00:00Z',
+    created_at: '2024-10-03T00:00:00Z',
+    pushed_at: '2026-11-29T19:00:00Z',
+    owner: { login: 'modelcontextprotocol', avatar_url: 'https://avatars.githubusercontent.com/u/182288589?v=4', html_url: 'https://github.com/modelcontextprotocol' },
+    license: { key: 'mit', name: 'MIT License', spdx_id: 'MIT' },
+  },
+  {
+    id: 956283541,
+    name: 'mcp',
+    full_name: 'BrowserMCP/mcp',
+    description: 'Automate your existing browser tab cleanly with Claude, Cursor, and coding assistants over MCP.',
+    html_url: 'https://github.com/BrowserMCP/mcp',
+    clone_url: 'https://github.com/BrowserMCP/mcp.git',
+    default_branch: 'main',
+    stargazers_count: 7429,
+    forks_count: 613,
+    open_issues_count: 45,
+    watchers_count: 7429,
+    language: 'TypeScript',
+    topics: ['mcp', 'browser-automation', 'cursor', 'claude'],
+    updated_at: '2026-11-29T16:00:00Z',
+    created_at: '2025-03-27T00:00:00Z',
+    pushed_at: '2026-11-29T16:00:00Z',
+    owner: { login: 'BrowserMCP', avatar_url: 'https://avatars.githubusercontent.com/u/206284192?v=4', html_url: 'https://github.com/BrowserMCP' },
+    license: { key: 'apache-2.0', name: 'Apache License 2.0', spdx_id: 'Apache-2.0' },
+  },
+  {
+    id: 897809208,
+    name: 'mcp-atlassian',
+    full_name: 'sooperset/mcp-atlassian',
+    description: 'MCP server connecting AI assistants to Confluence workspaces, Jira tickets, and CRM/ops sprints.',
+    html_url: 'https://github.com/sooperset/mcp-atlassian',
+    clone_url: 'https://github.com/sooperset/mcp-atlassian.git',
+    default_branch: 'main',
+    stargazers_count: 6175,
+    forks_count: 1470,
+    open_issues_count: 90,
+    watchers_count: 6175,
+    language: 'Python',
+    topics: ['mcp', 'jira', 'confluence', 'crm', 'atlassian'],
+    updated_at: '2026-11-29T15:00:00Z',
+    created_at: '2024-12-03T00:00:00Z',
+    pushed_at: '2026-11-29T15:00:00Z',
+    owner: { login: 'sooperset', avatar_url: 'https://avatars.githubusercontent.com/u/32061883?v=4', html_url: 'https://github.com/sooperset' },
+    license: { key: 'mit', name: 'MIT License', spdx_id: 'MIT' },
+  },
+  {
+    id: 945530209,
+    name: 'dbhub',
+    full_name: 'bytebase/dbhub',
+    description: 'Token-conscious database MCP server for Postgres, MySQL, SQL Server, Oracle, SQLite, and ClickHouse.',
+    html_url: 'https://github.com/bytebase/dbhub',
+    clone_url: 'https://github.com/bytebase/dbhub.git',
+    default_branch: 'main',
+    stargazers_count: 4026,
+    forks_count: 372,
+    open_issues_count: 35,
+    watchers_count: 4026,
+    language: 'TypeScript',
+    topics: ['mcp', 'database', 'sql', 'postgres', 'sqlite'],
+    updated_at: '2026-11-29T13:00:00Z',
+    created_at: '2025-03-09T00:00:00Z',
+    pushed_at: '2026-11-29T13:00:00Z',
+    owner: { login: 'bytebase', avatar_url: 'https://avatars.githubusercontent.com/u/74386897?v=4', html_url: 'https://github.com/bytebase' },
+    license: { key: 'mit', name: 'MIT License', spdx_id: 'MIT' },
+  },
+  {
+    id: 895268756,
+    name: 'mcp-server-cloudflare',
+    full_name: 'cloudflare/mcp-server-cloudflare',
+    description: 'Cloudflare MCP servers for managing Workers, D1 databases, KV storage, and R2 buckets via AI.',
+    html_url: 'https://github.com/cloudflare/mcp-server-cloudflare',
+    clone_url: 'https://github.com/cloudflare/mcp-server-cloudflare.git',
+    default_branch: 'main',
+    stargazers_count: 4505,
+    forks_count: 588,
+    open_issues_count: 60,
+    watchers_count: 4505,
+    language: 'TypeScript',
+    topics: ['mcp', 'cloudflare', 'database', 'cloud'],
+    updated_at: '2026-11-28T16:00:00Z',
+    created_at: '2024-11-28T00:00:00Z',
+    pushed_at: '2026-11-28T16:00:00Z',
+    owner: { login: 'cloudflare', avatar_url: 'https://avatars.githubusercontent.com/u/314135?v=4', html_url: 'https://github.com/cloudflare' },
+    license: { key: 'apache-2.0', name: 'Apache License 2.0', spdx_id: 'Apache-2.0' },
+  },
+  {
+    id: 906447572,
+    name: 'mcp',
+    full_name: 'supabase/mcp',
+    description: 'Connect Supabase Postgres databases, Edge Functions, and auth tables safely to your AI assistants.',
+    html_url: 'https://github.com/supabase/mcp',
+    clone_url: 'https://github.com/supabase/mcp.git',
+    default_branch: 'main',
+    stargazers_count: 3030,
+    forks_count: 447,
+    open_issues_count: 40,
+    watchers_count: 3030,
+    language: 'TypeScript',
+    topics: ['mcp', 'supabase', 'postgres', 'database'],
+    updated_at: '2026-11-28T12:00:00Z',
+    created_at: '2024-12-20T00:00:00Z',
+    pushed_at: '2026-11-28T12:00:00Z',
+    owner: { login: 'supabase', avatar_url: 'https://avatars.githubusercontent.com/u/54469796?v=4', html_url: 'https://github.com/supabase' },
+    license: { key: 'apache-2.0', name: 'Apache License 2.0', spdx_id: 'Apache-2.0' },
+  },
+  {
+    id: 905450127,
+    name: 'markdownify-mcp',
+    full_name: 'zcaceres/markdownify-mcp',
+    description: 'Convert PDFs, webpages, slides, audio, and docs directly into clean Markdown via Model Context Protocol.',
+    html_url: 'https://github.com/zcaceres/markdownify-mcp',
+    clone_url: 'https://github.com/zcaceres/markdownify-mcp.git',
+    default_branch: 'main',
+    stargazers_count: 3009,
+    forks_count: 253,
+    open_issues_count: 25,
+    watchers_count: 3009,
+    language: 'TypeScript',
+    topics: ['mcp', 'markdown', 'claude', 'documents'],
+    updated_at: '2026-11-27T18:00:00Z',
+    created_at: '2024-12-18T00:00:00Z',
+    pushed_at: '2026-11-27T18:00:00Z',
+    owner: { login: 'zcaceres', avatar_url: 'https://avatars.githubusercontent.com/u/10032979?v=4', html_url: 'https://github.com/zcaceres' },
+    license: { key: 'mit', name: 'MIT License', spdx_id: 'MIT' },
+  },
+];
+
+function makeAndroidEvalRepo(
+  id: number,
+  full_name: string,
+  description: string,
+  stars: number,
+  forks: number,
+  language: string,
+  topics: string[],
+  avatar: string,
+  spdx = 'Apache-2.0'
+): Repository {
+  const [login, name] = full_name.split('/');
+  return {
+    id,
+    name,
+    full_name,
+    description,
+    html_url: `https://github.com/${full_name}`,
+    clone_url: `https://github.com/${full_name}.git`,
+    default_branch: 'main',
+    stargazers_count: stars,
+    forks_count: forks,
+    open_issues_count: 100,
+    watchers_count: stars,
+    language,
+    topics,
+    updated_at: '2026-11-30T10:00:00Z',
+    created_at: '2024-01-01T00:00:00Z',
+    pushed_at: '2026-11-30T10:00:00Z',
+    owner: { login, avatar_url: avatar, html_url: `https://github.com/${login}` },
+    license: { key: spdx.toLowerCase(), name: spdx, spdx_id: spdx },
+  };
+}
+
+export const CURATED_EVAL_REPOS: Repository[] = [
+  makeAndroidEvalRepo(633927609, 'promptfoo/promptfoo', 'Test prompts, agents & RAGs. Red-teaming, pentesting, and CI/CD vulnerability scanning for AI apps.', 27857, 2890, 'TypeScript', ['evaluation', 'llm', 'red-teaming', 'prompt-injection'], 'https://avatars.githubusercontent.com/u/137907881?v=4', 'MIT'),
+  makeAndroidEvalRepo(642497346, 'langfuse/langfuse', 'Open-source AI engineering platform for tracing, dataset evals, prompt testing, and observability.', 38018, 4351, 'TypeScript', ['evaluation', 'observability', 'llmops', 'tracing'], 'https://avatars.githubusercontent.com/u/134601687?v=4', 'MIT'),
+  makeAndroidEvalRepo(587050620, 'stanfordnlp/dspy', 'Framework for systematically evaluating, testing, and optimizing structured LLM programs.', 39323, 3569, 'Python', ['llm', 'evaluation', 'rag', 'optimization'], 'https://avatars.githubusercontent.com/u/3046006?v=4', 'MIT'),
+  makeAndroidEvalRepo(676829188, 'confident-ai/deepeval', 'The open-source LLM Evaluation Framework for hallucinations, faithfulness, synthetic edge cases, and agent tests.', 19739, 2291, 'Python', ['evaluation-framework', 'llm-evaluation', 'synthetic-data', 'hallucination'], 'https://avatars.githubusercontent.com/u/130858411?v=4'),
+  makeAndroidEvalRepo(592489166, 'openai/evals', 'Framework for evaluating LLMs and LLM systems with an open-source registry of benchmarks.', 19820, 3137, 'Python', ['evaluation', 'benchmarks', 'llm', 'testing'], 'https://avatars.githubusercontent.com/u/14957082?v=4', 'MIT'),
+  makeAndroidEvalRepo(637924634, 'vibrantlabsai/ragas', 'Evaluation and synthetic test-data generation framework for RAG accuracy and faithfulness.', 16484, 1877, 'Python', ['evaluation', 'llm', 'rag', 'synthetic-data'], 'https://avatars.githubusercontent.com/u/122604797?v=4'),
+  makeAndroidEvalRepo(564072810, 'Arize-ai/phoenix', 'AI Observability and Evaluation platform for benchmarking hallucinations, traces, and experiments.', 12490, 1347, 'Python', ['ai-observability', 'evaluation', 'hallucination'], 'https://avatars.githubusercontent.com/u/59858760?v=4'),
+  makeAndroidEvalRepo(132975485, 'cleanlab/cleanlab', 'Data-centric AI engine for detecting hallucinations, label errors, and confidence scores in LLM data.', 11763, 945, 'Python', ['synthetic-data', 'hallucination', 'evaluation'], 'https://avatars.githubusercontent.com/u/90712480?v=4'),
+  makeAndroidEvalRepo(639097338, 'NVIDIA/garak', 'LLM vulnerability scanner: probes for prompt injection, jailbreaks, hallucinations, and data leaks.', 10257, 1550, 'Python', ['llm-evaluation', 'llm-security', 'prompt-injection'], 'https://avatars.githubusercontent.com/u/1728152?v=4'),
+  makeAndroidEvalRepo(594609262, 'guardrails-ai/guardrails', 'Validate structured LLM outputs, enforce input/output safety policies, and block PII or prompt leaks.', 7656, 751, 'Python', ['guardrails', 'llm-safety', 'validation'], 'https://avatars.githubusercontent.com/u/140440022?v=4'),
+  makeAndroidEvalRepo(629494390, 'NVIDIA-NeMo/Guardrails', 'Programmable safety and security guardrails for LLM chatbots and agentic applications.', 7614, 921, 'Python', ['guardrails', 'llm-safety', 'llm-security', 'jailbreak'], 'https://avatars.githubusercontent.com/u/213689629?v=4'),
+  makeAndroidEvalRepo(717825710, 'Giskard-AI/giskard-oss', 'Open-Source Evaluation & Testing library for LLM Agents, edge-case generation, and robustness scanning.', 5976, 520, 'Python', ['llm-evaluation', 'synthetic-data', 'red-teaming'], 'https://avatars.githubusercontent.com/u/71782571?v=4'),
+  makeAndroidEvalRepo(309504885, 'truera/trulens', 'Evaluation and tracking for RAG groundedness, relevance, and multi-step AI agents.', 3708, 418, 'Python', ['agent-evaluation', 'observability', 'rag'], 'https://avatars.githubusercontent.com/u/51224128?v=4', 'MIT'),
+  makeAndroidEvalRepo(705695450, 'argilla-io/distilabel', 'Framework for synthetic data and AI feedback pipelines to build scalable evaluation benchmarks.', 3473, 269, 'Python', ['synthetic-data', 'llms', 'rlaif'], 'https://avatars.githubusercontent.com/u/18415507?v=4'),
+  makeAndroidEvalRepo(748650671, 'huggingface/lighteval', 'Hugging Face all-in-one toolkit for evaluating LLMs accurately across custom suites.', 2595, 633, 'Python', ['evaluation-framework', 'huggingface', 'llm'], 'https://avatars.githubusercontent.com/u/25720743?v=4', 'MIT'),
+];
+
+export const CURATED_GLOBAL_REPOS: Repository[] = [
+  makeAndroidEvalRepo(10270250, 'react/react', 'The library for web and native user interfaces, maintained by Meta and the open source community.', 252982, 51897, 'JavaScript', ['javascript', 'frontend', 'ui', 'web', 'frameworks'], 'https://avatars.githubusercontent.com/u/102812?v=4', 'MIT'),
+  makeAndroidEvalRepo(658928958, 'ollama/ollama', 'Get up and running with Llama, Mistral, Gemma, and other large language models locally.', 188636, 19302, 'Go', ['llm', 'ai', 'llama', 'local-ai', 'machine-learning'], 'https://avatars.githubusercontent.com/u/151674099?v=4', 'MIT'),
+  makeAndroidEvalRepo(31792824, 'flutter/flutter', 'Build fast, multi-platform apps for mobile, web, and desktop from a single Dart codebase.', 181495, 31979, 'Dart', ['flutter', 'dart', 'cross-platform', 'mobile'], 'https://avatars.githubusercontent.com/u/14101776?v=4', 'BSD-3-Clause'),
+  makeAndroidEvalRepo(155220641, 'huggingface/transformers', 'State-of-the-art Machine Learning for PyTorch, TensorFlow, and JAX with pre-trained models.', 169437, 35343, 'Python', ['deep-learning', 'nlp', 'pytorch', 'machine-learning', 'ai'], 'https://avatars.githubusercontent.com/u/25720743?v=4'),
+  makeAndroidEvalRepo(552661142, 'langchain-ai/langchain', 'Build context-aware reasoning applications and AI workflows with composable abstractions.', 150195, 25215, 'Python', ['llm', 'agent', 'langchain', 'ai'], 'https://avatars.githubusercontent.com/u/126733545?v=4', 'MIT'),
+  makeAndroidEvalRepo(70107786, 'vercel/next.js', 'The React Framework for the Web enabling full-stack SSR, routing, and TypeScript apps.', 143859, 32655, 'JavaScript', ['nextjs', 'react', 'web', 'typescript', 'frameworks'], 'https://avatars.githubusercontent.com/u/14985020?v=4', 'MIT'),
+  makeAndroidEvalRepo(612354784, 'ggml-org/llama.cpp', 'LLM inference in C/C++ with minimal setup across CPUs, Apple Silicon, CUDA, and Vulkan.', 136767, 26311, 'C++', ['llm', 'c-plus-plus', 'quantization', 'inference'], 'https://avatars.githubusercontent.com/u/134263123?v=4', 'MIT'),
+  makeAndroidEvalRepo(196701619, 'tauri-apps/tauri', 'Build smaller, faster, and more secure desktop and mobile apps with a web UI and Rust backend.', 113328, 4250, 'Rust', ['tauri', 'rust', 'desktop', 'systems', 'mobile'], 'https://avatars.githubusercontent.com/u/54536011?v=4'),
+  makeAndroidEvalRepo(599547518, 'vllm-project/vllm', 'A high-throughput and memory-efficient inference and serving engine for LLMs.', 97914, 25504, 'Python', ['llm', 'inference', 'cuda', 'serving', 'ai'], 'https://avatars.githubusercontent.com/u/136984999?v=4'),
+  makeAndroidEvalRepo(1614410, 'FFmpeg/FFmpeg', 'Cross-platform multimedia framework to decode, encode, transcode, stream, and filter media.', 68534, 14806, 'C', ['video', 'media', 'ffmpeg', 'streaming', 'videography'], 'https://avatars.githubusercontent.com/u/729418?v=4', 'NOASSERTION'),
+  makeAndroidEvalRepo(137078487, 'vuejs/core', 'An approachable, performant, and versatile TypeScript framework for building web interfaces.', 55174, 9314, 'TypeScript', ['vue', 'frontend', 'web', 'typescript', 'frameworks'], 'https://avatars.githubusercontent.com/u/6128107?v=4', 'MIT'),
+  makeAndroidEvalRepo(3671479, 'nmap/nmap', 'Open-source network exploration tool and security scanner for auditing hosts and services.', 14149, 3011, 'C', ['security', 'cybersecurity', 'networking', 'scanner'], 'https://avatars.githubusercontent.com/u/63385?v=4', 'NOASSERTION'),
+  ...CURATED_EVAL_REPOS,
+];
+
+async function fetchAiLabScopedSearch(
+  cacheScope: string,
+  baseQuery: string,
+  sort: 'stars' | 'updated',
+  page: number,
+  perPage: number,
+  filterFallback: () => Repository[]
+): Promise<FetchRepositoriesResult> {
+  const cacheKey = `ogv_${cacheScope}_${baseQuery}_${sort}_${page}_${perPage}`;
+  const mem = repoSearchMemoryCache.get(cacheKey);
+  if (mem && Date.now() - mem.timestamp < REPO_CACHE_TTL_MS) {
+    return mem.data;
+  }
+  try {
+    const raw = localStorage.getItem(cacheKey);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (Date.now() - (parsed.timestamp || 0) < REPO_CACHE_TTL_MS && Array.isArray(parsed.repositories) && parsed.repositories.length > 0) {
+        return parsed;
+      }
+    }
+  } catch {}
+
+  if (!isSearchQuotaExhausted()) {
+    try {
+      const url = `${BASE_URL}/search/repositories?q=${encodeURIComponent(baseQuery)}&sort=${sort}&order=desc&per_page=${perPage}&page=${page}`;
+      const res = await fetchGitHubWithAuthFallback(url);
+      if (res.ok) {
+        const data = await res.json();
+        const totalCount = data.total_count || 0;
+        const items: Repository[] = data.items || [];
+        const result: FetchRepositoriesResult = {
+          repositories: items,
+          totalCount,
+          hasMore: items.length >= perPage && page * perPage < Math.min(totalCount, 1000),
+          page,
+        };
+        setBoundedMapEntry(repoSearchMemoryCache, cacheKey, { data: result, timestamp: Date.now() }, 30);
+        safeSetLocalCache(cacheKey, JSON.stringify({ ...result, timestamp: Date.now() }));
+        return result;
+      } else if (res.status === 403 || res.status === 429) {
+        markSearchRateLimitExhausted(res.headers);
+      }
+    } catch {}
+  }
+
+  const fallback = filterFallback();
+  return {
+    repositories: page === 1 ? fallback : [],
+    totalCount: fallback.length,
+    hasMore: false,
+    page,
+    fromCache: true,
+    isRateLimit: isSearchQuotaExhausted(),
+  };
+}
+
+/**
+ * Dedicated GitHub repository fetcher strictly for AI Lab's MCP Hub section.
+ * Keeps all MCP repositories visible inside AI Lab only (excluded from Explore).
+ */
+export async function fetchAiLabMcpRepositories(
+  domainFilter: 'all' | 'database' | 'hardware' | 'crm' | 'figma' | 'fastmcp' = 'all',
+  searchQuery: string = '',
+  sort: 'stars' | 'updated' = 'stars',
+  page: number = 1,
+  perPage: number = 24
+): Promise<FetchRepositoriesResult> {
+  let baseQuery = 'mcp OR fastmcp OR model-context-protocol in:name,description,topics stars:>=50';
+  if (searchQuery.trim()) {
+    const clean = searchQuery.trim().replace(/[^\w\s./-]/g, '');
+    baseQuery = `${clean} mcp OR ${clean} fastmcp in:name,description,topics`;
+  } else {
+    switch (domainFilter) {
+      case 'database':
+        baseQuery = 'mcp database OR mcp sqlite OR mcp duckdb OR mcp postgres in:name,description,topics';
+        break;
+      case 'hardware':
+        baseQuery = 'mcp raspberry OR mcp arduino OR mcp gpio OR mcp serial in:name,description,topics';
+        break;
+      case 'crm':
+        baseQuery = 'mcp crm OR mcp salesforce OR mcp hubspot OR mcp jira in:name,description,topics';
+        break;
+      case 'figma':
+        baseQuery = 'mcp figma OR mcp design tokens in:name,description,topics';
+        break;
+      case 'fastmcp':
+        baseQuery = 'fastmcp in:name,description,topics';
+        break;
+      case 'all':
+      default:
+        break;
+    }
+  }
+
+  return fetchAiLabScopedSearch('ailab_mcp', baseQuery, sort, page, perPage, () => {
+    let list = [...CURATED_MCP_REPOS];
+    if (searchQuery.trim()) {
+      const q = searchQuery.toLowerCase().trim();
+      return list.filter(
+        (r) =>
+          r.full_name.toLowerCase().includes(q) ||
+          (r.description && r.description.toLowerCase().includes(q)) ||
+          r.topics.some((t) => t.toLowerCase().includes(q))
+      );
+    }
+    if (domainFilter === 'database') list = list.filter((r) => /sql|db|postgres|supabase/i.test(`${r.name} ${r.description || ''} ${r.topics.join(' ')}`));
+    else if (domainFilter === 'crm') list = list.filter((r) => /jira|atlassian|github|cloudflare|crm/i.test(`${r.name} ${r.description || ''}`));
+    else if (domainFilter === 'figma') list = list.filter((r) => /figma|design/i.test(`${r.name} ${r.description || ''}`));
+    else if (domainFilter === 'fastmcp') list = list.filter((r) => /fastmcp|python/i.test(`${r.name} ${r.language || ''} ${r.description || ''}`));
+    return list.length > 0 ? list : CURATED_MCP_REPOS;
+  });
+}
+
+/**
+ * Dedicated GitHub repository fetcher for AI Lab's AI Testing & Safety section.
+ */
+export async function fetchAiLabEvalRepositories(
+  evalFilter: 'all' | 'security' | 'rag' | 'synthetic' | 'guardrails' = 'all',
+  searchQuery: string = '',
+  sort: 'stars' | 'updated' = 'stars',
+  page: number = 1,
+  perPage: number = 24
+): Promise<FetchRepositoriesResult> {
+  let baseQuery = 'llm-evaluation OR prompt-injection OR synthetic-data OR llm-safety in:name,description,topics stars:>=50';
+  if (searchQuery.trim()) {
+    const clean = searchQuery.trim().replace(/[^\w\s./-]/g, '');
+    baseQuery = `${clean} llm evaluation OR ${clean} guardrails OR ${clean} prompt in:name,description,topics`;
+  } else {
+    switch (evalFilter) {
+      case 'security':
+        baseQuery = 'prompt-injection OR llm-security OR red-teaming llm in:name,description,topics';
+        break;
+      case 'rag':
+        baseQuery = 'llm-evaluation OR rag evaluation OR hallucination benchmark in:name,description,topics';
+        break;
+      case 'synthetic':
+        baseQuery = 'synthetic-data llm OR distilabel OR dataset generation llm in:name,description,topics';
+        break;
+      case 'guardrails':
+        baseQuery = 'llm guardrails OR llm observability OR ai safety in:name,description,topics';
+        break;
+      case 'all':
+      default:
+        break;
+    }
+  }
+
+  return fetchAiLabScopedSearch('ailab_eval', baseQuery, sort, page, perPage, () => {
+    let list = [...CURATED_EVAL_REPOS];
+    if (searchQuery.trim()) {
+      const q = searchQuery.toLowerCase().trim();
+      return list.filter(
+        (r) =>
+          r.full_name.toLowerCase().includes(q) ||
+          (r.description && r.description.toLowerCase().includes(q)) ||
+          r.topics.some((t) => t.toLowerCase().includes(q))
+      );
+    }
+    if (evalFilter === 'security') list = list.filter((r) => /security|injection|red-team|garak|jailbreak|guard/i.test(`${r.name} ${r.description || ''} ${r.topics.join(' ')}`));
+    else if (evalFilter === 'rag') list = list.filter((r) => /rag|eval|bench|dspy|faithfulness|hallucination/i.test(`${r.name} ${r.description || ''}`));
+    else if (evalFilter === 'synthetic') list = list.filter((r) => /synthetic|data|cleanlab|ragas|distilabel/i.test(`${r.name} ${r.description || ''} ${r.topics.join(' ')}`));
+    else if (evalFilter === 'guardrails') list = list.filter((r) => /guardrail|observability|langfuse|phoenix|trulens/i.test(`${r.name} ${r.description || ''}`));
+    return list.length > 0 ? list : CURATED_EVAL_REPOS;
+  });
 }

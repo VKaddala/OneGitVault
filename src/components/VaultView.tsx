@@ -14,13 +14,16 @@ import {
   Copy,
   RefreshCw,
   Key,
-  BookOpen
+  BookOpen,
+  Users
 } from 'lucide-react';
 import { Repository } from '../types';
 import { pushBookmarksToGist, pullBookmarksFromGist, fetchUserStarredRepositories } from '../services/gistSync';
 import { storageService } from '../services/storage';
+import { getSharedRooms } from '../services/sharedVault';
+import { SharedVaultPanel } from './SharedVaultPanel';
 
-export type VaultTab = 'bookmarks' | 'starred';
+export type VaultTab = 'bookmarks' | 'starred' | 'shared';
 
 interface VaultViewProps {
   bookmarks: Repository[];
@@ -183,6 +186,18 @@ export const VaultView: React.FC<VaultViewProps> = ({
             <Star className="w-4 h-4 fill-current text-star" />
             <span>GitHub Starred {starredLoaded ? `(${starredList.length})` : ''}</span>
           </button>
+
+          <button
+            onClick={() => setActiveTab('shared')}
+            className={`flex items-center gap-2 px-4 py-2 rounded-xl text-xs sm:text-sm font-display font-bold transition-all ${
+              activeTab === 'shared'
+                ? 'bg-action text-txt-inverse shadow-md'
+                : 'bg-surface-active hover:bg-surface text-txt-primary border border-themeline'
+            }`}
+          >
+            <Users className="w-4 h-4" />
+            <span>Shared Watch ({getSharedRooms().length})</span>
+          </button>
         </div>
 
         <div className="flex items-center gap-2">
@@ -281,6 +296,7 @@ export const VaultView: React.FC<VaultViewProps> = ({
       ) : null}
 
       {/* ── Search filter row ── */}
+      {activeTab !== 'shared' && (
       <div className="flex items-center justify-between gap-3 px-4 py-2.5 bg-surface border border-themeline rounded-xl shadow-sm">
         <div className="relative flex-1 max-w-md">
           <Search className="w-3.5 h-3.5 absolute left-3 top-1/2 -translate-y-1/2 text-txt-muted" />
@@ -296,8 +312,28 @@ export const VaultView: React.FC<VaultViewProps> = ({
           Showing {filteredList.length} of {currentList.length} repositories
         </span>
       </div>
+      )}
 
       {/* ── Content List ── */}
+      {activeTab === 'shared' ? (
+        <SharedVaultPanel
+          bookmarks={bookmarks}
+          starredList={starredList}
+          onSaveToVault={(repo) => {
+            if (!bookmarks.some((b) => String(b.id) === String(repo.id) || b.full_name.toLowerCase() === repo.full_name.toLowerCase())) {
+              onImportBookmarks([repo, ...bookmarks]);
+            }
+          }}
+          isInVault={(repo) =>
+            bookmarks.some((b) => String(b.id) === String(repo.id) || b.full_name.toLowerCase() === repo.full_name.toLowerCase())
+          }
+          onSelectRepo={onSelectRepo}
+          onOpenTokenModal={onOpenTokenModal}
+          onRequestLoadStarred={() => {
+            if (hasToken && !starredLoaded) loadStarred();
+          }}
+        />
+      ) : (
       <div className="space-y-3 pb-16">
         {activeTab === 'bookmarks' ? (
           bookmarks.length === 0 ? (
@@ -493,6 +529,7 @@ export const VaultView: React.FC<VaultViewProps> = ({
           )
         )}
       </div>
+      )}
     </div>
   );
 };

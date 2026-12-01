@@ -385,15 +385,15 @@ export const ReelCard: React.FC<ReelCardProps> = ({
               sx={{
                 fontWeight: 700,
                 color: 'text.secondary',
-                fontSize: '0.8rem',
+                fontSize: '0.86rem',
                 letterSpacing: 0.2
               }}
             >
               @{repo.owner?.login}
             </Typography>
 
-            <Box sx={{ ml: 'auto', display: 'flex', alignItems: 'center', opacity: 0.65 }}>
-              <Typography variant="caption" sx={{ fontSize: '0.68rem', fontWeight: 700, color: 'text.secondary' }}>
+            <Box sx={{ ml: 'auto', display: 'flex', alignItems: 'center', opacity: 0.78 }}>
+              <Typography variant="caption" sx={{ fontSize: '0.78rem', fontWeight: 700, color: 'text.secondary' }}>
                 Details ›
               </Typography>
             </Box>

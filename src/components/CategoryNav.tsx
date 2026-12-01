@@ -9,7 +9,9 @@ import {
   Smartphone, 
   Shield,
   Package,
-  Video
+  Video,
+  Plug,
+  FlaskConical
 } from 'lucide-react';
 import { Category, CategoryId } from '../types';
 
@@ -29,6 +31,8 @@ export const CategoryNav: React.FC<CategoryNavProps> = ({
   const getIcon = (iconName: string) => {
     switch (iconName) {
       case 'Brain': return <Brain className="w-3.5 h-3.5" />;
+      case 'Plug': return <Plug className="w-3.5 h-3.5" />;
+      case 'FlaskConical': return <FlaskConical className="w-3.5 h-3.5" />;
       case 'Globe': return <Globe className="w-3.5 h-3.5" />;
       case 'Cloud': return <Cloud className="w-3.5 h-3.5" />;
       case 'Wrench': return <Wrench className="w-3.5 h-3.5" />;

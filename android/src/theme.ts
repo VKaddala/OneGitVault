@@ -32,7 +32,7 @@ export const createMuiThemeFromPlugin = (plugin: ThemePlugin): Theme => {
       divider: c.borderDefault,
     },
     shape: {
-      borderRadius: 16,
+      borderRadius: 20,
     },
     zIndex: {
       mobileStepper: 1000,
@@ -58,16 +58,17 @@ export const createMuiThemeFromPlugin = (plugin: ThemePlugin): Theme => {
         fontWeight: 600,
       },
       body1: {
-        fontSize: '0.925rem',
-        lineHeight: 1.5,
+        fontSize: '0.96rem',
+        lineHeight: 1.55,
       },
       body2: {
-        fontSize: '0.825rem',
-        lineHeight: 1.45,
+        fontSize: '0.88rem',
+        lineHeight: 1.5,
       },
       caption: {
-        fontSize: '0.75rem',
+        fontSize: '0.78rem',
         fontWeight: 600,
+        lineHeight: 1.4,
       },
       button: {
         fontWeight: 700,
@@ -144,19 +145,19 @@ export const createMuiThemeFromPlugin = (plugin: ThemePlugin): Theme => {
       MuiCard: {
         styleOverrides: {
           root: {
-            borderRadius: 18,
+            borderRadius: 20,
             backgroundColor: c.bgSurface,
             backgroundImage: 'none',
             border: `1px solid ${c.borderDefault}`,
             boxShadow: isDark
-              ? '0 4px 18px rgba(0, 0, 0, 0.45), inset 0 1px 0 rgba(255, 255, 255, 0.05)'
-              : '0 4px 18px rgba(0, 0, 0, 0.05), inset 0 1px 0 rgba(255, 255, 255, 0.8)',
+              ? '0 6px 22px rgba(0, 0, 0, 0.42), inset 0 1px 0 rgba(255, 255, 255, 0.05)'
+              : '0 4px 18px rgba(15, 23, 42, 0.06), inset 0 1px 0 rgba(255, 255, 255, 0.85)',
             transition: 'transform 0.15s ease, box-shadow 0.15s ease, border-color 0.15s ease',
             '&:hover': {
               borderColor: c.borderHover || c.accent,
               boxShadow: isDark
-                ? '0 6px 24px rgba(0, 0, 0, 0.65)'
-                : '0 6px 24px rgba(0, 0, 0, 0.09)',
+                ? '0 8px 26px rgba(0, 0, 0, 0.62)'
+                : '0 6px 24px rgba(15, 23, 42, 0.09)',
             },
           },
         },
@@ -164,14 +165,21 @@ export const createMuiThemeFromPlugin = (plugin: ThemePlugin): Theme => {
       MuiButton: {
         styleOverrides: {
           root: {
-            borderRadius: 20,
-            padding: '7px 18px',
-            fontSize: '0.85rem',
+            borderRadius: 16,
+            padding: '9px 18px',
+            minHeight: 38,
+            fontSize: '0.88rem',
             boxShadow: 'none',
             fontFamily: '"Nunito", "Google Sans", sans-serif',
             '&:hover': {
               boxShadow: 'none',
             },
+          },
+          sizeSmall: {
+            borderRadius: 13,
+            padding: '6px 14px',
+            minHeight: 33,
+            fontSize: '0.8rem',
           },
           containedPrimary: {
             backgroundColor: c.accent,
@@ -187,8 +195,14 @@ export const createMuiThemeFromPlugin = (plugin: ThemePlugin): Theme => {
           root: {
             borderRadius: 12,
             fontWeight: 700,
-            fontSize: '0.75rem',
+            fontSize: '0.8rem',
             fontFamily: '"Nunito", "Google Sans", sans-serif',
+          },
+          sizeSmall: {
+            minHeight: 30,
+            fontSize: '0.77rem',
+            paddingLeft: 4,
+            paddingRight: 4,
           },
           filled: {
             backgroundColor: c.bgSubtle || alpha(c.accent, 0.1),

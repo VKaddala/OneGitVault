@@ -80,9 +80,9 @@ export const TopAppBar: React.FC<TopAppBarProps> = React.memo(({
           display: 'flex',
           alignItems: 'center',
           justifyContent: 'space-between',
-          height: 48,
-          px: 1.5,
-          borderRadius: '24px',
+          height: 50,
+          px: 1.75,
+          borderRadius: '25px',
           bgcolor: 'var(--bg-surface)',
           border: `1px solid ${alpha(theme.palette.divider, 0.8)}`,
           boxShadow: theme.palette.mode === 'dark'
@@ -101,7 +101,7 @@ export const TopAppBar: React.FC<TopAppBarProps> = React.memo(({
             noWrap
             sx={{
               color: 'text.secondary',
-              fontSize: '0.88rem',
+              fontSize: '0.92rem',
               fontWeight: 500,
               fontFamily: '"Google Sans", "Nunito", sans-serif'
             }}
@@ -114,17 +114,17 @@ export const TopAppBar: React.FC<TopAppBarProps> = React.memo(({
         <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.8 }} onClick={(e) => e.stopPropagation()}>
           {updateInfo?.hasUpdate && (
             <Chip
-              icon={<SystemUpdateAltIcon sx={{ fontSize: '13px !important' }} />}
+              icon={<SystemUpdateAltIcon sx={{ fontSize: '15px !important' }} />}
               label={`v${updateInfo.latestVersion}`}
               size="small"
               color="primary"
               onClick={onOpenUpdateDialog}
               sx={{
-                height: 24,
-                fontSize: '0.66rem',
+                height: 28,
+                fontSize: '0.75rem',
                 fontWeight: 800,
                 cursor: 'pointer',
-                borderRadius: '12px'
+                borderRadius: '14px'
               }}
             />
           )}

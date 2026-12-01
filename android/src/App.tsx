@@ -16,6 +16,8 @@ import {
   alpha
 } from '@mui/material';
 import KeyboardArrowUpIcon from '@mui/icons-material/KeyboardArrowUp';
+import AndroidIcon from '@mui/icons-material/Android';
+import LanguageIcon from '@mui/icons-material/Language';
 import { createMuiThemeFromPlugin } from './theme';
 import { themeRegistry } from './themes/themeRegistry';
 import { ThemePlugin } from './themes/types';
@@ -28,9 +30,21 @@ import {
   setRateLimitListener,
   getStoredToken,
   starRepository,
-  unstarRepository
+  unstarRepository,
+  CURATED_GLOBAL_REPOS
 } from './services/githubApi';
-import { getBookmarks, saveBookmarks, toggleBookmark, hasCompletedOnboarding, sanitizeRepositoryList } from './services/bookmarkStore';
+import {
+  getBookmarks,
+  saveBookmarks,
+  toggleBookmark,
+  hasCompletedOnboarding,
+  sanitizeRepositoryList,
+  getVaultRadarResults
+} from './services/bookmarkStore';
+import { getDevDnaSnapshot, recordDailyRepoEngagement, DevDnaSnapshot } from './services/dailyHabitStore';
+import { getSharedRooms } from './services/sharedVault';
+import { MorningBriefBanner } from './components/MorningBriefBanner';
+import { DevDnaDialog } from './components/DevDnaDialog';
 import {
   pullBookmarksFromGist,
   pushBookmarksToGist,
@@ -70,6 +84,9 @@ const UpdateDialog = React.lazy(() =>
 );
 const OnboardingInterestsModal = React.lazy(() =>
   import('./components/OnboardingInterestsModal').then((m) => ({ default: m.OnboardingInterestsModal }))
+);
+const AiLabView = React.lazy(() =>
+  import('./components/AiLabView').then((m) => ({ default: m.AiLabView }))
 );
 
 export const App: React.FC = () => {
@@ -239,8 +256,8 @@ export const App: React.FC = () => {
   const apkLoadingMoreRef = useRef<boolean>(false);
 
   // Repositories & Infinite Scroll State for Explore
-  const [exploreRepos, setExploreRepos] = useState<Repository[]>([]);
-  const [exploreTotalCount, setExploreTotalCount] = useState<number>(0);
+  const [exploreRepos, setExploreRepos] = useState<Repository[]>(CURATED_GLOBAL_REPOS);
+  const [exploreTotalCount, setExploreTotalCount] = useState<number>(CURATED_GLOBAL_REPOS.length);
   const [exploreLoading, setExploreLoading] = useState<boolean>(false);
   const [explorePage, setExplorePage] = useState<number>(1);
   const [exploreHasMore, setExploreHasMore] = useState<boolean>(true);
@@ -254,6 +271,14 @@ export const App: React.FC = () => {
   const [detailOpen, setDetailOpen] = useState<boolean>(false);
   const [tokenDialogOpen, setTokenDialogOpen] = useState<boolean>(false);
   const [settingsOpen, setSettingsOpen] = useState<boolean>(false);
+  const [devDnaOpen, setDevDnaOpen] = useState<boolean>(false);
+  const [devDna, setDevDna] = useState<DevDnaSnapshot>(() => getDevDnaSnapshot());
+
+  useEffect(() => {
+    const syncHabit = () => setDevDna(getDevDnaSnapshot());
+    window.addEventListener('ogv_habit_updated', syncHabit);
+    return () => window.removeEventListener('ogv_habit_updated', syncHabit);
+  }, []);
 
   const [copiedId, setCopiedId] = useState<number | null>(null);
   const [snackbarOpen, setSnackbarOpen] = useState<boolean>(false);
@@ -697,7 +722,14 @@ export const App: React.FC = () => {
     setBookmarkedIds(new Set(updated.map((r) => r.id)));
     setBookmarkedNames(new Set(updated.map((r) => r.full_name?.toLowerCase()).filter(Boolean) as string[]));
     setUndoBookmarkRepo(added ? null : repo);
-    setSnackbarMessage(added ? `Saved ${repo.name} to Vault` : `Removed ${repo.name} from Vault`);
+    let msg = added ? `Saved ${repo.name} to Vault` : `Removed ${repo.name} from Vault`;
+    if (added) {
+      const engagement = recordDailyRepoEngagement(repo, 'save');
+      if (engagement.completedJustNow) {
+        msg = `Saved ${repo.name} · Daily 5 Complete (${engagement.snapshot.streakDays}d streak!)`;
+      }
+    }
+    setSnackbarMessage(msg);
     setSnackbarOpen(true);
     if (added && currentTab !== 'vault') {
       setHasVisitedVault(false);
@@ -849,14 +881,20 @@ export const App: React.FC = () => {
   const vaultCount = (hasVisitedVault || currentTab === 'vault') ? 0 : bookmarkedIds.size;
   const isBottomNavVisible = !isSearchActive && !isKeyboardOpen;
 
-  const TAB_ORDER = useMemo(() => ['apks', 'trending', 'spotlight', 'vault', 'explore'] as const, []);
+  const TAB_ORDER = useMemo(() => ['discover', 'trending', 'spotlight', 'ai-lab', 'vault'] as const, []);
   const swipeStartRef = useRef<{ x: number; y: number; time: number; target: EventTarget | null } | null>(null);
   const tabScrollPosRef = useRef<Record<string, number>>({});
+  const lastDiscoverTabRef = useRef<'apks' | 'explore'>('apks');
   const currentTabRef = useRef<string>(currentTab);
   currentTabRef.current = currentTab;
 
   const handleTabChange = useCallback(
-    (tab: string) => {
+    (rawTab: string) => {
+      const tab = rawTab === 'discover' ? lastDiscoverTabRef.current : rawTab;
+      if (tab === 'apks' || tab === 'explore') {
+        lastDiscoverTabRef.current = tab;
+      }
+
       const prevTab = currentTabRef.current;
       if (tab === prevTab) {
         if (tab !== 'spotlight') {
@@ -906,31 +944,34 @@ export const App: React.FC = () => {
     [loadExploreData]
   );
 
+  const handleOpenRepoByFullName = useCallback(async (repoName: string) => {
+    const clean = (repoName || '').trim();
+    if (!clean) return;
+    const r = await fetchRepositoryByFullName(clean);
+    if (r) {
+      handleOpenDetail(r);
+    } else {
+      setSnackbarMessage(`Could not load ${clean} right now.`);
+      setSnackbarOpen(true);
+    }
+  }, [handleOpenDetail]);
+
   // Handle native widget clicks & deep links (e.g. Vault or Trending widget launched from Home Screen)
   useEffect(() => {
-    const openRepoByName = async (repoName: string) => {
-      const clean = (repoName || '').trim();
-      if (!clean) return;
-      const r = await fetchRepositoryByFullName(clean);
-      if (r) {
-        handleOpenDetail(r);
-      }
-    };
-
     const checkBridgeEvents = () => {
       try {
         const bridge = (window as any)?.AndroidThemeBridge;
         if (bridge) {
           if (typeof bridge.getPendingTargetTab === 'function') {
             const target = (bridge.getPendingTargetTab() || '').trim();
-            if (target && ['apks', 'trending', 'spotlight', 'vault', 'explore'].includes(target)) {
+            if (target && ['discover', 'apks', 'trending', 'spotlight', 'vault', 'explore', 'ai-lab'].includes(target)) {
               handleTabChange(target);
             }
           }
           if (typeof bridge.getPendingTargetRepo === 'function') {
             const targetRepo = (bridge.getPendingTargetRepo() || '').trim();
             if (targetRepo) {
-              openRepoByName(targetRepo);
+              handleOpenRepoByFullName(targetRepo);
             }
           }
         }
@@ -944,7 +985,7 @@ export const App: React.FC = () => {
 
     const handleSwitchTab = (e: any) => {
       const tab = (e?.detail?.tab || '').trim();
-      if (tab && ['apks', 'trending', 'spotlight', 'vault', 'explore'].includes(tab)) {
+      if (tab && ['discover', 'apks', 'trending', 'spotlight', 'vault', 'explore', 'ai-lab'].includes(tab)) {
         handleTabChange(tab);
       }
     };
@@ -953,7 +994,7 @@ export const App: React.FC = () => {
     const handleOpenRepoEvent = (e: any) => {
       const repo = (e?.detail?.repo || '').trim();
       if (repo) {
-        openRepoByName(repo);
+        handleOpenRepoByFullName(repo);
       }
     };
     window.addEventListener('ogv:open_repo', handleOpenRepoEvent);
@@ -964,7 +1005,7 @@ export const App: React.FC = () => {
       window.removeEventListener('ogv:switch_tab', handleSwitchTab);
       window.removeEventListener('ogv:open_repo', handleOpenRepoEvent);
     };
-  }, [handleTabChange, handleOpenDetail]);
+  }, [handleTabChange, handleOpenRepoByFullName]);
 
   const handleOpenSettings = useCallback(() => setSettingsOpen(true), []);
   const handleCloseSettings = useCallback(() => setSettingsOpen(false), []);
@@ -1074,7 +1115,11 @@ export const App: React.FC = () => {
         return;
       }
 
-      const idx = TAB_ORDER.indexOf(currentTabRef.current as (typeof TAB_ORDER)[number]);
+      const swipeKey =
+        currentTabRef.current === 'apks' || currentTabRef.current === 'explore'
+          ? 'discover'
+          : currentTabRef.current;
+      const idx = TAB_ORDER.indexOf(swipeKey as (typeof TAB_ORDER)[number]);
       if (idx === -1) return;
 
       const nextIdx = dx < 0 ? idx + 1 : idx - 1;
@@ -1158,7 +1203,76 @@ export const App: React.FC = () => {
           />
         )}
 
-        {/* Tab 1: APKs (Exclusively Android Apps & APK Releases) */}
+        {/* Unified Section Switcher for Discover: [ Android APKs | Global Repos ] */}
+        {(currentTab === 'apks' || currentTab === 'explore') && (
+          <Box sx={{ px: { xs: 1.75, sm: 2.5 }, pt: 1, pb: 0.25, maxWidth: 480, mx: 'auto' }}>
+            <Box
+              sx={{
+                display: 'flex',
+                gap: 0.65,
+                p: 0.55,
+                borderRadius: '18px',
+                bgcolor: 'var(--bg-surface)',
+                border: `1px solid ${alpha(muiTheme.palette.divider, 0.7)}`,
+              }}
+            >
+              <Button
+                fullWidth
+                size="small"
+                variant={currentTab === 'apks' ? 'contained' : 'text'}
+                startIcon={<AndroidIcon sx={{ fontSize: 18 }} />}
+                onClick={() => {
+                  triggerHaptic(8);
+                  handleTabChange('apks');
+                }}
+                sx={{
+                  borderRadius: '14px',
+                  textTransform: 'none',
+                  fontWeight: 800,
+                  fontSize: '0.84rem',
+                  py: 0.85,
+                }}
+              >
+                Android APKs
+              </Button>
+              <Button
+                fullWidth
+                size="small"
+                variant={currentTab === 'explore' ? 'contained' : 'text'}
+                startIcon={<LanguageIcon sx={{ fontSize: 18 }} />}
+                onClick={() => {
+                  triggerHaptic(8);
+                  handleTabChange('explore');
+                }}
+                sx={{
+                  borderRadius: '14px',
+                  textTransform: 'none',
+                  fontWeight: 800,
+                  fontSize: '0.84rem',
+                  py: 0.85,
+                }}
+              >
+                Global Repos
+              </Button>
+            </Box>
+          </Box>
+        )}
+
+        {/* Calm Daily Habit & Updates Brief in Discover */}
+        {(currentTab === 'apks' || currentTab === 'explore') && (
+          <Box sx={{ maxWidth: 1280, mx: 'auto' }}>
+            <MorningBriefBanner
+              dna={devDna}
+              apkUpdatesCount={Object.values(getVaultRadarResults()).filter((r) => r.hasUpdate && !r.ignored).length}
+              friendRoomsCount={getSharedRooms().length}
+              onStartDailyDrop={() => handleTabChange('spotlight')}
+              onOpenDevDna={() => setDevDnaOpen(true)}
+              onOpenVault={() => handleTabChange('vault')}
+            />
+          </Box>
+        )}
+
+        {/* Tab 1A: APKs (Exclusively Android Apps & APK Releases) */}
         <Box sx={{ display: currentTab === 'apks' ? 'block' : 'none' }}>
           {/* Single Compact Filters Row strictly for Android & APKs with clean vertical spacing */}
           <Box sx={{ mb: 1 }}>
@@ -1175,7 +1289,7 @@ export const App: React.FC = () => {
           </Box>
 
           {/* Repositories Cards Grid for APKs */}
-          <Container maxWidth="xl" sx={{ px: { xs: 1.5, sm: 2 }, mt: 0.5 }}>
+          <Container maxWidth="xl" sx={{ px: { xs: 1.75, sm: 2.5 }, mt: 0.75 }}>
             {apkLoading && apkRepos.length === 0 ? (
               <Box sx={{ display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', py: 12, gap: 2 }}>
                 <Box
@@ -1199,7 +1313,7 @@ export const App: React.FC = () => {
             ) : (
               <Grid
                 container
-                spacing={isCompactView ? 1 : 1.5}
+                spacing={isCompactView ? 1.35 : 1.85}
                 sx={{
                   opacity: apkLoading && apkRepos.length > 0 ? 0.6 : 1,
                   transition: 'opacity 0.2s ease'
@@ -1407,7 +1521,7 @@ export const App: React.FC = () => {
           )}
 
           {/* Repositories Cards Grid for Global Explore */}
-          <Container maxWidth="xl" sx={{ px: { xs: 1.5, sm: 2 }, mt: 0.5 }}>
+          <Container maxWidth="xl" sx={{ px: { xs: 1.75, sm: 2.5 }, mt: 0.75 }}>
             {exploreLoading && exploreRepos.length === 0 ? (
               <Box sx={{ display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', py: 12, gap: 2 }}>
                 <Box
@@ -1431,9 +1545,9 @@ export const App: React.FC = () => {
             ) : (
               <Grid
                 container
-                spacing={isCompactView ? 1 : 1.5}
+                spacing={isCompactView ? 1.35 : 1.85}
                 sx={{
-                  opacity: apkLoading && apkRepos.length > 0 ? 0.6 : 1,
+                  opacity: exploreLoading && exploreRepos.length > 0 ? 0.6 : 1,
                   transition: 'opacity 0.2s ease'
                 }}
               >
@@ -1555,7 +1669,28 @@ export const App: React.FC = () => {
               isStarred={checkIsStarred}
               onToggleStar={handleToggleStar}
               onShareMessage={handleShareMessage}
+              onOpenDevDna={() => setDevDnaOpen(true)}
             />
+          )}
+        </Box>
+
+        {/* Tab 6: AI Lab — MCP Hub & Synthetic LLM Edge-Case Generator (lazy mounted on first visit) */}
+        <Box sx={{ display: currentTab === 'ai-lab' ? 'block' : 'none' }}>
+          {visitedTabs['ai-lab'] && (
+            <Suspense fallback={null}>
+              <AiLabView
+                onOpenExploreCategory={(catId) => {
+                  setSelectedExploreCategory(catId);
+                  setSearchQuery('');
+                  setDebouncedSearchQuery('');
+                  exploreLoadedOnceRef.current = true;
+                  handleTabChange('explore');
+                }}
+                onOpenRepo={handleOpenDetail}
+                onOpenRepoByFullName={handleOpenRepoByFullName}
+                onShowMessage={handleShareMessage}
+              />
+            </Suspense>
           )}
         </Box>
 
@@ -1676,6 +1811,15 @@ export const App: React.FC = () => {
 
         {/* APK Download Confirmation Prompt */}
         <ApkDownloadDialog />
+
+        {/* Builder Streak & Dev DNA Dialog */}
+        <DevDnaDialog
+          open={devDnaOpen}
+          onClose={() => setDevDnaOpen(false)}
+          dna={devDna}
+          onStartDailyDrop={() => handleTabChange('spotlight')}
+          onShareMessage={handleShareMessage}
+        />
 
         {/* Global Feedback Snackbar */}
         <Snackbar

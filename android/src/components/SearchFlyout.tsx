@@ -43,7 +43,7 @@ interface SearchFlyoutProps {
   onShareMessage?: (msg: string) => void;
 }
 
-const QUICK_TAGS = ['APK', 'Media', 'Tools', 'AI', 'Security', 'Termux', 'NewPipe', '@sindresorhus', 'Lawnchair', 'Rust'];
+const QUICK_TAGS = ['Promptfoo', 'DeepEval', 'APK', 'AI', 'Security', 'Termux', 'NewPipe', '@sindresorhus', 'Rust'];
 const HISTORY_KEY = 'onegitvault_search_history';
 
 function getSearchHistory(): string[] {

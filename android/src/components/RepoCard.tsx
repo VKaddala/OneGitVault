@@ -136,12 +136,12 @@ export const RepoCard = React.memo<RepoCardProps>(({
           </Box>
         )}
 
-        <Box sx={{ display: 'flex', alignItems: 'center', p: 1.25, gap: 1.25 }}>
+        <Box sx={{ display: 'flex', alignItems: 'center', p: 1.75, gap: 1.5 }}>
           {/* Avatar */}
           <OwnerAvatar
             owner={repo.owner}
-            size={38}
-            borderRadius="10px"
+            size={42}
+            borderRadius="12px"
             border={`1px solid ${theme.palette.divider}`}
           />
 
@@ -153,9 +153,9 @@ export const RepoCard = React.memo<RepoCardProps>(({
                 noWrap
                 sx={{
                   color: 'text.primary',
-                  fontSize: '0.88rem',
+                  fontSize: '0.96rem',
                   fontWeight: 800,
-                  lineHeight: 1.2,
+                  lineHeight: 1.25,
                   letterSpacing: '-0.01em'
                 }}
               >
@@ -165,7 +165,7 @@ export const RepoCard = React.memo<RepoCardProps>(({
                 noWrap
                 sx={{
                   color: 'text.secondary',
-                  fontSize: '0.68rem',
+                  fontSize: '0.76rem',
                   fontWeight: 600,
                   flexShrink: 0
                 }}
@@ -179,9 +179,9 @@ export const RepoCard = React.memo<RepoCardProps>(({
               noWrap
               sx={{
                 color: 'text.secondary',
-                fontSize: '0.73rem',
-                lineHeight: 1.35,
-                my: '1px'
+                fontSize: '0.82rem',
+                lineHeight: 1.4,
+                my: '2px'
               }}
             >
               {repo.description || 'No description provided.'}
@@ -192,9 +192,9 @@ export const RepoCard = React.memo<RepoCardProps>(({
               sx={{
                 display: 'flex',
                 alignItems: 'center',
-                gap: 1,
+                gap: 1.1,
                 color: 'text.secondary',
-                fontSize: '0.68rem',
+                fontSize: '0.76rem',
                 flexWrap: 'nowrap',
                 overflow: 'hidden',
                 minWidth: 0
@@ -396,15 +396,15 @@ export const RepoCard = React.memo<RepoCardProps>(({
           )}
         </Box>
       )}
-      <CardContent sx={{ p: isCompact ? 1.25 : 1.75, pb: `${isCompact ? 1.25 : 1.75}px !important` }}>
-        {/* Header Row: Left Avatar & Titles | Right: APK Badge, Share, Copy, Open, Bookmark */}
-        <Box sx={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: 1, mb: isCompact ? 0.5 : 0.85 }}>
+      <CardContent sx={{ p: isCompact ? 1.65 : 2, pb: `${isCompact ? 1.65 : 2}px !important` }}>
+        {/* Header Row: Left Avatar & Titles | Right: APK Badge, Bookmark */}
+        <Box sx={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: 1.25, mb: isCompact ? 0.75 : 1 }}>
           {/* Left: Avatar & Repo Details */}
-          <Box sx={{ display: 'flex', alignItems: 'center', gap: isCompact ? 1 : 1.25, minWidth: 0, flex: 1 }}>
+          <Box sx={{ display: 'flex', alignItems: 'center', gap: isCompact ? 1.25 : 1.5, minWidth: 0, flex: 1 }}>
             <OwnerAvatar
               owner={repo.owner}
-              size={isCompact ? 28 : 34}
-              borderRadius={isCompact ? '7px' : '9px'}
+              size={isCompact ? 34 : 40}
+              borderRadius={isCompact ? '10px' : '12px'}
             />
             <Box sx={{ minWidth: 0, flex: 1 }}>
               <Typography
@@ -412,10 +412,10 @@ export const RepoCard = React.memo<RepoCardProps>(({
                 sx={{
                   color: 'text.secondary',
                   display: 'block',
-                  fontSize: isCompact ? '0.64rem' : '0.68rem',
+                  fontSize: isCompact ? '0.74rem' : '0.78rem',
                   fontWeight: 600,
-                  lineHeight: 1.15,
-                  mb: '1px'
+                  lineHeight: 1.25,
+                  mb: '2px'
                 }}
               >
                 {ownerLogin}
@@ -425,9 +425,9 @@ export const RepoCard = React.memo<RepoCardProps>(({
                 sx={{
                   color: 'text.primary',
                   display: 'block',
-                  fontSize: isCompact ? '0.86rem' : '0.94rem',
+                  fontSize: isCompact ? '0.94rem' : '1.02rem',
                   fontWeight: 800,
-                  lineHeight: 1.2,
+                  lineHeight: 1.25,
                   letterSpacing: '-0.01em'
                 }}
               >
@@ -436,44 +436,47 @@ export const RepoCard = React.memo<RepoCardProps>(({
             </Box>
           </Box>
 
-          {/* Right Header: Actions Group (APK/Download pill, Share, Copy, External, Bookmark) */}
-          <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.25, flexShrink: 0 }}>
+          {/* Right Header: Actions Group (APK pill, Bookmark) */}
+          <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5, flexShrink: 0 }}>
             {primaryApkAsset ? (
               <Button
                 size="small"
                 variant="contained"
                 color="primary"
-                startIcon={<DownloadIcon sx={{ fontSize: isCompact ? 11 : 12 }} />}
+                startIcon={<DownloadIcon sx={{ fontSize: 13 }} />}
                 onClick={(e) => {
                   e.stopPropagation();
                   downloadApkFile(primaryApkAsset.browser_download_url, primaryApkAsset.name, primaryApkAsset.size);
                 }}
                 sx={{
-                  height: isCompact ? 20 : 22,
-                  fontSize: isCompact ? '0.6rem' : '0.65rem',
+                  height: 26,
+                  minHeight: '26px !important',
+                  fontSize: '0.72rem',
                   fontWeight: 800,
-                  borderRadius: '8px',
-                  px: 0.9,
+                  borderRadius: '10px',
+                  px: 1.1,
+                  py: 0,
                   textTransform: 'none',
                   lineHeight: 1,
-                  mr: 0.2
+                  mr: 0.25
                 }}
               >
                 APK ({(primaryApkAsset.size / (1024 * 1024)).toFixed(0)}M)
               </Button>
             ) : hasApk ? (
               <Chip
-                icon={<AndroidIcon sx={{ fontSize: isCompact ? 11 : 12 }} />}
+                icon={<AndroidIcon sx={{ fontSize: '13px !important' }} />}
                 label="APK"
                 size="small"
                 sx={{
-                  height: isCompact ? 20 : 22,
-                  fontSize: isCompact ? '0.6rem' : '0.65rem',
+                  height: 26,
+                  minHeight: '26px !important',
+                  fontSize: '0.72rem',
                   fontWeight: 800,
-                  bgcolor: alpha(theme.palette.primary.main, 0.15),
+                  bgcolor: alpha(theme.palette.primary.main, 0.14),
                   color: theme.palette.primary.main,
                   border: `1px solid ${alpha(theme.palette.primary.main, 0.3)}`,
-                  mr: 0.2
+                  mr: 0.25
                 }}
               />
             ) : null}
@@ -493,15 +496,15 @@ export const RepoCard = React.memo<RepoCardProps>(({
                     ? alpha(theme.palette.primary.main, theme.palette.mode === 'dark' ? 0.22 : 0.12)
                     : alpha(theme.palette.text.primary, 0.04),
                   borderRadius: '50%',
-                  p: isCompact ? 0.5 : 0.65,
+                  p: 0.75,
                   transition: 'all 0.15s cubic-bezier(0.2, 0, 0, 1)',
                   '&:active': { transform: 'scale(0.88)' }
                 }}
               >
                 {isBookmarked ? (
-                  <BookmarkIcon sx={{ fontSize: isCompact ? 17 : 19 }} />
+                  <BookmarkIcon sx={{ fontSize: 20 }} />
                 ) : (
-                  <BookmarkBorderIcon sx={{ fontSize: isCompact ? 17 : 19 }} />
+                  <BookmarkBorderIcon sx={{ fontSize: 20 }} />
                 )}
               </IconButton>
             </Tooltip>
@@ -513,14 +516,14 @@ export const RepoCard = React.memo<RepoCardProps>(({
           variant="body2"
           sx={{
             color: 'text.secondary',
-            mb: isCompact ? 0.6 : 0.9,
+            mb: isCompact ? 0.85 : 1.15,
             display: '-webkit-box',
             WebkitLineClamp: isCompact ? 1 : 2,
             WebkitBoxOrient: 'vertical',
             overflow: 'hidden',
-            fontSize: isCompact ? '0.73rem' : '0.8rem',
-            lineHeight: 1.4,
-            minHeight: isCompact ? 'auto' : '2.3em'
+            fontSize: isCompact ? '0.82rem' : '0.88rem',
+            lineHeight: 1.48,
+            minHeight: isCompact ? 'auto' : '2.8em'
           }}
         >
           {repo.description || 'No description provided.'}
@@ -532,20 +535,20 @@ export const RepoCard = React.memo<RepoCardProps>(({
             sx={{
               display: 'flex',
               alignItems: 'center',
-              gap: 0.6,
-              mb: isCompact ? 0.6 : 0.8,
-              p: 0.6,
-              px: 0.9,
-              borderRadius: '8px',
+              gap: 0.75,
+              mb: 1,
+              p: 0.85,
+              px: 1.15,
+              borderRadius: '10px',
               bgcolor: alpha(theme.palette.warning.main, theme.palette.mode === 'dark' ? 0.12 : 0.08),
               borderLeft: `3px solid ${theme.palette.warning.main}`
             }}
           >
-            <NoteAltOutlinedIcon sx={{ fontSize: 13, color: theme.palette.warning.main, flexShrink: 0 }} />
+            <NoteAltOutlinedIcon sx={{ fontSize: 15, color: theme.palette.warning.main, flexShrink: 0 }} />
             <Typography
               noWrap
               sx={{
-                fontSize: '0.7rem',
+                fontSize: '0.78rem',
                 color: 'text.primary',
                 fontWeight: 600,
                 fontStyle: 'italic'
@@ -556,55 +559,58 @@ export const RepoCard = React.memo<RepoCardProps>(({
           </Box>
         )}
 
-        {/* Topic & Custom Workflow Tags */}
-        <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 0.5, mb: isCompact ? 0.6 : 0.9 }}>
+        {/* Calm Topic & Language Chips (max 2 topics + language to eliminate clutter) */}
+        <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 0.65, mb: 1.15 }}>
           {annotation?.tags &&
-            annotation.tags.map((tag) => (
+            annotation.tags.slice(0, 2).map((tag) => (
               <Chip
                 key={tag}
                 label={`#${tag}`}
                 size="small"
                 sx={{
-                  height: isCompact ? 18 : 20,
-                  fontSize: isCompact ? '0.62rem' : '0.67rem',
+                  height: 24,
+                  minHeight: '24px !important',
+                  fontSize: '0.74rem',
                   fontWeight: 700,
-                  bgcolor: alpha(theme.palette.primary.main, 0.18),
+                  bgcolor: alpha(theme.palette.primary.main, 0.16),
                   color: theme.palette.primary.main,
-                  border: `1px solid ${alpha(theme.palette.primary.main, 0.4)}`,
-                  borderRadius: '6px'
+                  border: `1px solid ${alpha(theme.palette.primary.main, 0.35)}`,
+                  borderRadius: '8px'
                 }}
               />
             ))}
           {annotation?.reminder && (
             <Chip
-              icon={<AlarmOnIcon sx={{ fontSize: '11px !important' }} />}
+              icon={<AlarmOnIcon sx={{ fontSize: '13px !important' }} />}
               label={annotation.reminder.label}
               size="small"
               sx={{
-                height: isCompact ? 18 : 20,
-                fontSize: isCompact ? '0.62rem' : '0.67rem',
+                height: 24,
+                minHeight: '24px !important',
+                fontSize: '0.74rem',
                 fontWeight: 700,
                 bgcolor: alpha('#06b6d4', 0.15),
                 color: '#06b6d4',
                 border: `1px solid ${alpha('#06b6d4', 0.35)}`,
-                borderRadius: '6px'
+                borderRadius: '8px'
               }}
             />
           )}
           {repo.topics &&
-            repo.topics.slice(0, isCompact ? 2 : 3).map((topic) => (
+            repo.topics.slice(0, isCompact ? 1 : 2).map((topic) => (
               <Chip
                 key={topic}
                 label={`#${topic}`}
                 size="small"
                 sx={{
-                  height: isCompact ? 18 : 20,
-                  fontSize: isCompact ? '0.62rem' : '0.67rem',
+                  height: 24,
+                  minHeight: '24px !important',
+                  fontSize: '0.74rem',
                   fontWeight: 600,
                   bgcolor: alpha(theme.palette.primary.main, theme.palette.mode === 'dark' ? 0.11 : 0.08),
                   color: 'var(--tag-text)',
                   border: `1px solid ${alpha(theme.palette.primary.main, theme.palette.mode === 'dark' ? 0.22 : 0.16)}`,
-                  borderRadius: '6px'
+                  borderRadius: '8px'
                 }}
               />
             ))}
@@ -613,11 +619,12 @@ export const RepoCard = React.memo<RepoCardProps>(({
               label={repo.language}
               size="small"
               sx={{
-                height: isCompact ? 18 : 20,
-                fontSize: isCompact ? '0.62rem' : '0.67rem',
+                height: 24,
+                minHeight: '24px !important',
+                fontSize: '0.74rem',
                 bgcolor: alpha(theme.palette.secondary.main, 0.12),
                 color: theme.palette.secondary.main,
-                borderRadius: '5px',
+                borderRadius: '8px',
                 fontWeight: 700
               }}
             />
@@ -625,33 +632,32 @@ export const RepoCard = React.memo<RepoCardProps>(({
         </Box>
 
         {/* Stats Row with Star Button & Fork count */}
-        <Box sx={{ display: 'flex', alignItems: 'center', gap: isCompact ? 1.5 : 2, color: 'text.secondary', fontSize: isCompact ? '0.7rem' : '0.74rem' }}>
-          {/* Interactive Star Pill (Stars on GitHub directly with PAT) */}
+        <Box sx={{ display: 'flex', alignItems: 'center', gap: 1.75, color: 'text.secondary', fontSize: '0.78rem' }}>
           <Box
             onClick={handleStarClick}
             sx={{
               display: 'flex',
               alignItems: 'center',
-              gap: 0.35,
+              gap: 0.45,
               cursor: 'pointer',
-              py: '1px',
-              px: '5px',
-              borderRadius: '6px',
+              py: '2px',
+              px: '6px',
+              borderRadius: '8px',
               bgcolor: isStarred ? alpha('#e3b341', 0.18) : 'transparent',
               border: `1px solid ${isStarred ? '#e3b341' : 'transparent'}`,
               transition: 'all 0.15s ease',
               '&:hover': { bgcolor: alpha('#e3b341', 0.22) }
             }}
           >
-            <StarIcon sx={{ fontSize: isCompact ? 13 : 15, color: '#e3b341' }} />
-            <Typography variant="caption" sx={{ fontWeight: 800, fontSize: isCompact ? '0.7rem' : '0.74rem', color: isStarred ? '#e3b341' : 'inherit' }}>
+            <StarIcon sx={{ fontSize: 16, color: '#e3b341' }} />
+            <Typography variant="caption" sx={{ fontWeight: 800, fontSize: '0.78rem', color: isStarred ? '#e3b341' : 'inherit' }}>
               {formatCount(repo.stargazers_count + (isStarred ? 1 : 0))}
             </Typography>
           </Box>
 
-          <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.35 }}>
-            <CallSplitIcon sx={{ fontSize: isCompact ? 12 : 14 }} />
-            <Typography variant="caption" sx={{ fontSize: isCompact ? '0.7rem' : '0.74rem', fontWeight: 600 }}>
+          <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.45 }}>
+            <CallSplitIcon sx={{ fontSize: 15 }} />
+            <Typography variant="caption" sx={{ fontSize: '0.78rem', fontWeight: 600 }}>
               {formatCount(repo.forks_count)}
             </Typography>
           </Box>
@@ -661,12 +667,12 @@ export const RepoCard = React.memo<RepoCardProps>(({
               size="small"
               label={`↑ ${updateBadge}`}
               color="success"
-              sx={{ height: 18, fontSize: '0.64rem', fontWeight: 800, borderRadius: '6px' }}
+              sx={{ height: 22, minHeight: '22px !important', fontSize: '0.72rem', fontWeight: 800, borderRadius: '8px' }}
             />
           )}
 
           {repo.license && (
-            <Typography variant="caption" sx={{ fontSize: isCompact ? '0.68rem' : '0.72rem', color: 'text.secondary', ml: 'auto', fontWeight: 600 }}>
+            <Typography variant="caption" sx={{ fontSize: '0.76rem', color: 'text.secondary', ml: 'auto', fontWeight: 600 }}>
               {repo.license.spdx_id || repo.license.key}
             </Typography>
           )}

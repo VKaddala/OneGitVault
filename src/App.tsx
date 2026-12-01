@@ -8,6 +8,7 @@ import { VaultView } from './components/VaultView';
 import { RepoDetailView } from './components/RepoDetailView';
 import { SettingsView } from './components/SettingsView';
 import { UpdateModal } from './components/UpdateModal';
+import { AiLabView } from './components/AiLabView';
 import { CATEGORIES } from './data/curatedProjects';
 import { Repository, ViewMode } from './types';
 import { rateLimitManager, RateLimitInfo } from './services/rateLimit';
@@ -282,6 +283,8 @@ export const App: React.FC = () => {
                 backLabel={
                   previousView === 'trending'
                     ? 'Back to Trending'
+                    : previousView === 'ai-lab'
+                    ? 'Back to AI Lab'
                     : previousView === 'vault'
                     ? 'Back to Vault'
                     : 'Back to Repositories'
@@ -334,10 +337,48 @@ export const App: React.FC = () => {
               />
             )}
 
+            {/* VIEW 4.5: AI LAB (MCP Hub & Synthetic LLM Edge-Case Generator) */}
+            {activeView === 'ai-lab' && (
+              <AiLabView
+                onOpenCategory={(catId) => {
+                  setSelectedCategory(catId);
+                  setSearchQuery('');
+                  setActiveView('explore');
+                }}
+                onSelectRepo={handleOpenRepoDetail}
+              />
+            )}
+
             {/* VIEW 5: EXPLORE REPOSITORIES (Default Main Browser) */}
             {activeView === 'explore' && (
               <main className="flex-1 max-w-[2400px] w-full mx-auto px-3 sm:px-5 lg:px-6 py-4 pb-16">
-                
+                {/* Clean Section Header */}
+                <div className="flex flex-wrap items-center justify-between gap-2 mb-4 px-4 py-3 rounded-2xl bg-surface border border-themeline shadow-sm">
+                  <div className="min-w-0">
+                    <h2 className="font-display font-bold text-base text-txt-primary truncate">
+                      {searchQuery.trim() ? `Search: "${searchQuery.trim()}"` : activeCategoryObj.name}
+                    </h2>
+                    <p className="text-xs font-mono text-txt-muted truncate">
+                      {activeCategoryObj.description}
+                    </p>
+                  </div>
+                  <div className="flex items-center gap-2 text-xs font-mono text-txt-muted flex-shrink-0">
+                    {totalCount > 0 && (
+                      <span className="px-2.5 py-1 rounded-lg bg-surface-active border border-themeline text-txt-secondary">
+                        {displayedRepositories.length} / {totalCount.toLocaleString()}
+                      </span>
+                    )}
+                    {searchQuery.trim() && (
+                      <button
+                        onClick={() => setSearchQuery('')}
+                        className="px-2.5 py-1 rounded-lg bg-action text-txt-inverse font-semibold hover:opacity-90"
+                      >
+                        Clear Search
+                      </button>
+                    )}
+                  </div>
+                </div>
+
                 {/* Loading Spinner */}
                 {isLoading && (
                   <div className="py-24 flex flex-col items-center justify-center gap-3">
@@ -513,6 +554,9 @@ export const App: React.FC = () => {
             )}
             {activeView === 'trending' && (
               <span className="text-txt-primary font-medium">Trending Repositories • Live Feed</span>
+            )}
+            {activeView === 'ai-lab' && (
+              <span className="text-txt-primary font-medium">AI Lab • MCP Hub & Synthetic LLM Test Generator</span>
             )}
             {activeView === 'vault' && (
               <span className="text-txt-primary font-medium">

@@ -51,7 +51,11 @@ import ArrowBackIcon from '@mui/icons-material/ArrowBack';
 import NotificationsOffIcon from '@mui/icons-material/NotificationsOff';
 import DoneAllIcon from '@mui/icons-material/DoneAll';
 import CheckCircleOutlineIcon from '@mui/icons-material/CheckCircleOutline';
+import GroupIcon from '@mui/icons-material/Group';
 import { Repository } from '../types';
+import { SharedVaultPanel } from './SharedVaultPanel';
+import { getSharedRooms } from '../services/sharedVault';
+import { UI_RADIUS, UI_SPACING, UI_FONT } from '../theme/uiTokens';
 import { RepoCard } from './RepoCard';
 import {
   getBookmarks,
@@ -84,7 +88,7 @@ import {
   RepoAnnotation,
 } from '../services/vaultAnnotationStore';
 
-export type VaultSubSection = 'gist' | 'starred' | 'watching';
+export type VaultSubSection = 'gist' | 'starred' | 'watching' | 'shared';
 
 interface VaultViewProps {
   onOpenDetail: (repo: Repository) => void;
@@ -503,32 +507,37 @@ export const VaultView: React.FC<VaultViewProps> = React.memo(({
   }, [currentRemoteItems, remoteSearch]);
 
   return (
-    <Box sx={{ pb: 12, pt: { xs: 0.5, sm: 1 }, px: { xs: 1.5, sm: 2 }, maxWidth: 1280, mx: 'auto' }}>
-      {/* ── Row 1: Clean Native Underline Tabs (Saved | Starred | Watch) ── */}
+    <Box sx={{ pb: 12, pt: { xs: 0.75, sm: 1.25 }, px: UI_SPACING.pageX, maxWidth: 1280, mx: 'auto' }}>
+      {/* ── Row 1: Clean Native Underline Tabs (Saved | Starred | Watch | Friends) ── */}
       <Box
         sx={{
           display: 'grid',
-          gridTemplateColumns: 'repeat(3, minmax(0, 1fr))',
+          gridTemplateColumns: 'repeat(4, minmax(0, 1fr))',
           borderBottom: `1px solid ${theme.palette.divider}`,
           width: '100%',
-          mb: 1.25
+          mb: 1.5
         }}
       >
         {[
           {
             id: 'gist' as VaultSubSection,
             label: `Saved (${bookmarks.length})`,
-            icon: <BookmarksIcon sx={{ fontSize: 15 }} />,
+            icon: <BookmarksIcon sx={{ fontSize: 14 }} />,
           },
           {
             id: 'starred' as VaultSubSection,
             label: `Starred (${activeStarredItems.length})`,
-            icon: <StarIcon sx={{ fontSize: 15, color: subSection === 'starred' ? '#fbbf24' : 'inherit' }} />,
+            icon: <StarIcon sx={{ fontSize: 14, color: subSection === 'starred' ? '#fbbf24' : 'inherit' }} />,
           },
           {
             id: 'watching' as VaultSubSection,
             label: `Watch (${activeWatchedItems.length})`,
-            icon: <VisibilityIcon sx={{ fontSize: 15 }} />,
+            icon: <VisibilityIcon sx={{ fontSize: 14 }} />,
+          },
+          {
+            id: 'shared' as VaultSubSection,
+            label: `Friends (${getSharedRooms().length})`,
+            icon: <GroupIcon sx={{ fontSize: 14 }} />,
           },
         ].map((seg) => {
             const active = uiSubSection === seg.id;
@@ -560,17 +569,17 @@ export const VaultView: React.FC<VaultViewProps> = React.memo(({
                 }}
               sx={{
                 position: 'relative',
-                height: 38,
-                px: 0.75,
+                height: 44,
+                px: 0.4,
                 display: 'flex',
                 alignItems: 'center',
                 justifyContent: 'center',
-                gap: 0.6,
+                gap: 0.5,
                 cursor: 'pointer',
                 userSelect: 'none',
                 WebkitTapHighlightColor: 'transparent',
                 color: active ? theme.palette.primary.main : 'text.secondary',
-                fontSize: { xs: '0.75rem', sm: '0.8rem' },
+                fontSize: { xs: '0.73rem', sm: '0.84rem' },
                 fontWeight: active ? 800 : 600,
                 transition: 'color 0.15s ease',
                 minWidth: 0,
@@ -609,10 +618,10 @@ export const VaultView: React.FC<VaultViewProps> = React.memo(({
             display: 'flex',
             alignItems: 'center',
             justifyContent: 'space-between',
-            p: 1.1,
-            px: 1.4,
-            mb: 1.25,
-            borderRadius: '16px',
+            p: 1.5,
+            px: 1.75,
+            mb: 1.5,
+            borderRadius: UI_RADIUS.card,
             bgcolor: alpha(theme.palette.success.main, theme.palette.mode === 'dark' ? 0.14 : 0.08),
             border: `1px solid ${alpha(theme.palette.success.main, 0.3)}`,
             cursor: 'pointer',
@@ -620,11 +629,11 @@ export const VaultView: React.FC<VaultViewProps> = React.memo(({
             '&:active': { transform: 'scale(0.99)' }
           }}
         >
-          <Box sx={{ display: 'flex', alignItems: 'center', gap: 1.1, minWidth: 0 }}>
+          <Box sx={{ display: 'flex', alignItems: 'center', gap: 1.25, minWidth: 0 }}>
             <Box
               sx={{
-                width: 32,
-                height: 32,
+                width: 36,
+                height: 36,
                 borderRadius: '50%',
                 bgcolor: alpha(theme.palette.success.main, 0.2),
                 display: 'flex',
@@ -633,13 +642,13 @@ export const VaultView: React.FC<VaultViewProps> = React.memo(({
                 flexShrink: 0
               }}
             >
-              <AutoAwesomeIcon sx={{ fontSize: 17, color: theme.palette.success.main }} />
+              <AutoAwesomeIcon sx={{ fontSize: 19, color: theme.palette.success.main }} />
             </Box>
             <Box sx={{ minWidth: 0 }}>
-              <Typography sx={{ fontSize: '0.82rem', fontWeight: 800, color: 'text.primary', lineHeight: 1.2 }}>
+              <Typography sx={{ fontSize: '0.92rem', fontWeight: 800, color: 'text.primary', lineHeight: 1.25 }}>
                 {radarUpdatesCount} of your Vault repos shipped updates!
               </Typography>
-              <Typography noWrap sx={{ fontSize: '0.68rem', color: 'text.secondary' }}>
+              <Typography noWrap sx={{ fontSize: UI_FONT.meta, color: 'text.secondary' }}>
                 Tap to explore changelog feed & download latest APKs
               </Typography>
             </Box>
@@ -649,10 +658,10 @@ export const VaultView: React.FC<VaultViewProps> = React.memo(({
             variant="contained"
             color="success"
             sx={{
-              fontSize: '0.68rem',
+              fontSize: '0.78rem',
               fontWeight: 800,
-              height: 26,
-              borderRadius: '8px',
+              height: 30,
+              borderRadius: UI_RADIUS.chip,
               textTransform: 'none',
               flexShrink: 0,
               boxShadow: 'none'
@@ -1947,6 +1956,23 @@ export const VaultView: React.FC<VaultViewProps> = React.memo(({
             </Grid>
           )}
         </>
+      )}
+      {/* ── SubSection 4: Collaborative Friends Watch Rooms ── */}
+      {subSection === 'shared' && (
+        <SharedVaultPanel
+          bookmarks={bookmarks}
+          starredList={activeStarredItems}
+          isBookmarked={isBookmarked}
+          onToggleBookmark={onToggleBookmark}
+          onOpenDetail={onOpenDetail}
+          onOpenTokenDialog={onOpenTokenDialog}
+          onRequestLoadStarred={() => {
+            if (token && activeStarredItems.length === 0 && !starredLoaded) {
+              onRefreshStarred?.();
+            }
+          }}
+          onShareMessage={onShareMessage}
+        />
       )}
     </Box>
   );

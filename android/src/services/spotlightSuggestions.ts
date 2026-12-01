@@ -21,7 +21,7 @@ const ROTATING_COHORTS: SpotlightKeyword[][] = [
   [
     { label: '🤖 AI Agents', query: 'ai-agents' },
     { label: '🧠 Local LLM', query: 'ollama' },
-    { label: '🔌 MCP Servers', query: 'mcp' },
+    { label: '🧪 LLM Red-Team', query: 'llm-evaluation' },
     { label: '📱 Android APK', query: 'android apk' },
     { label: '🦀 Rust CLI', query: 'rust cli' },
     { label: '📦 Self-Hosted', query: 'self-hosted' },
@@ -32,14 +32,14 @@ const ROTATING_COHORTS: SpotlightKeyword[][] = [
   ],
   [
     { label: '🕸️ Browser Agents', query: 'browser-use' },
+    { label: '🧪 LLM Red-Team', query: 'llm-evaluation' },
     { label: '⚡ Fast APIs', query: 'fastapi' },
+    { label: '🔍 Vector RAG', query: 'rag' },
     { label: '🐧 Linux TUI', query: 'tui' },
     { label: '📲 FOSS Android', query: 'android-app' },
     { label: '🎬 FFmpeg Video', query: 'ffmpeg' },
     { label: '🏠 Homelab', query: 'homelab' },
-    { label: '🔍 Vector RAG', query: 'rag' },
     { label: '🛡️ Privacy Tools', query: 'privacy' },
-    { label: '⌨️ Neovim', query: 'neovim' },
     { label: '🌐 WebAssembly', query: 'webassembly' }
   ],
   [

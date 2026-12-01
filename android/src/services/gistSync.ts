@@ -17,6 +17,7 @@ import {
 
 const GIST_FILENAME = 'onegitvault-bookmarks.json';
 const GIST_DESCRIPTION = 'OneGitVault Bookmarks — synced automatically';
+export const SHARED_ROOM_GIST_FILENAME = 'onegitvault-shared-room.json';
 
 export interface VaultCloudPayload {
   version: 2;
@@ -110,7 +111,7 @@ function buildGistHeaders(token: string, useBearerPrefix: boolean = false): Head
 /**
  * Executes a fetch request with automatic auth scheme fallback (token <-> Bearer)
  */
-async function fetchGistWithFallback(
+export async function fetchGistWithFallback(
   url: string,
   options: RequestInit,
   token: string
@@ -159,6 +160,8 @@ export async function findBookmarkGist(token: string): Promise<GistResponse | nu
       gists.find(
         (g) =>
           !g.public &&
+          !(g.files && g.files[SHARED_ROOM_GIST_FILENAME]) &&
+          !(g.description && g.description.includes('OGV-Collab')) &&
           ((g.files && (g.files[GIST_FILENAME] || g.files['onegitvault-android-bookmarks.json'])) ||
           g.description === GIST_DESCRIPTION ||
           (g.description && g.description.includes('OneGitVault')))

@@ -36,8 +36,10 @@ import KeyboardArrowUpIcon from '@mui/icons-material/KeyboardArrowUp';
 import CheckIcon from '@mui/icons-material/Check';
 import MoreHorizRoundedIcon from '@mui/icons-material/MoreHorizRounded';
 import StyleIcon from '@mui/icons-material/Style';
+import LocalFireDepartmentIcon from '@mui/icons-material/LocalFireDepartment';
+import GroupIcon from '@mui/icons-material/Group';
 import { Repository } from '../types';
-import { fetchRepositories, fetchReadme } from '../services/githubApi';
+import { fetchRepositories, fetchReadme, getStoredToken } from '../services/githubApi';
 import { parseReadmeToSummary, createSyntheticSummary, ReadmeSummary } from '../services/readmeSummaryParser';
 import { shareVisualCard } from '../utils/visualCardGenerator';
 import { shareProject } from '../services/shareHelper';
@@ -48,6 +50,8 @@ import {
 } from '../services/spotlightSuggestions';
 import { needsTranslation, translateItemsToEnglish } from '../services/translateService';
 import { getUserInterests } from '../services/bookmarkStore';
+import { getDevDnaSnapshot, recordDailyRepoEngagement, DevDnaSnapshot } from '../services/dailyHabitStore';
+import { getSharedRooms, addRepoToRoom } from '../services/sharedVault';
 import { ReelCard } from './ReelCard';
 import { OneGitVaultLogo } from './OneGitVaultLogo';
 import { triggerHaptic } from '../utils/haptics';
@@ -59,6 +63,7 @@ interface ReelsViewProps {
   isStarred: (repoFullName: string) => boolean;
   onToggleStar: (repo: Repository) => void;
   onShareMessage?: (msg: string) => void;
+  onOpenDevDna?: () => void;
   isActive?: boolean;
 }
 
@@ -173,10 +178,18 @@ export const ReelsView: React.FC<ReelsViewProps> = React.memo(({
   isStarred,
   onToggleStar,
   onShareMessage,
+  onOpenDevDna,
   isActive = true
 }) => {
   const theme = useTheme();
   const isDark = theme.palette.mode === 'dark';
+
+  const [devDna, setDevDna] = useState<DevDnaSnapshot>(() => getDevDnaSnapshot());
+  useEffect(() => {
+    const onHabit = () => setDevDna(getDevDnaSnapshot());
+    window.addEventListener('ogv_habit_updated', onHabit);
+    return () => window.removeEventListener('ogv_habit_updated', onHabit);
+  }, []);
 
   // 1. User Search State & 10-Day Rotating Collapsible Suggestions
   const [searchInput, setSearchInput] = useState<string>('');
@@ -491,8 +504,18 @@ export const ReelsView: React.FC<ReelsViewProps> = React.memo(({
     if (!hasActivatedRef.current || repos.length === 0) return;
 
     const current = repos[activeIndex];
+    let dwellTimer: ReturnType<typeof setTimeout> | null = null;
     if (current) {
-      if (isActive) recordSeenSpotlightId(current.id);
+      if (isActive) {
+        recordSeenSpotlightId(current.id);
+        dwellTimer = setTimeout(() => {
+          const res = recordDailyRepoEngagement(current, 'view');
+          if (res.completedJustNow) {
+            triggerHaptic(14);
+            onShareMessage?.(`Daily 5 Complete! Streak: ${res.snapshot.streakDays}d`);
+          }
+        }, 650);
+      }
       fetchAndParseReadmeForRepo(current);
       const currentSummary = summariesRef.current[current.full_name] || createSyntheticSummary(current);
       translateSummaryIfNeeded(current.full_name, currentSummary);
@@ -511,7 +534,11 @@ export const ReelsView: React.FC<ReelsViewProps> = React.memo(({
         } catch {}
       }
     }
-  }, [isActive, activeIndex, repos, fetchAndParseReadmeForRepo, translateSummaryIfNeeded]);
+
+    return () => {
+      if (dwellTimer) clearTimeout(dwellTimer);
+    };
+  }, [isActive, activeIndex, repos, fetchAndParseReadmeForRepo, translateSummaryIfNeeded, onShareMessage]);
 
   const toggleDock = useCallback(() => {
     triggerHaptic(12);
@@ -599,6 +626,24 @@ export const ReelsView: React.FC<ReelsViewProps> = React.memo(({
     );
     if (result === 'copied') {
       onShareMessage?.('GitHub repository link copied to clipboard!');
+    }
+  };
+
+  const handleCoWatchActive = async (e: React.MouseEvent) => {
+    e.stopPropagation();
+    if (!activeRepo) return;
+    triggerHaptic(12);
+    const rooms = getSharedRooms();
+    if (rooms.length === 0) {
+      onShareMessage?.('Create or join a room in Vault -> Friends first to Co-Watch.');
+      return;
+    }
+    const res = await addRepoToRoom(rooms[0], activeRepo, 'Found in Spotlight', getStoredToken());
+    if (res.ok) {
+      recordDailyRepoEngagement(activeRepo, 'cowatch');
+      onShareMessage?.(`Added ${activeRepo.name} to "${rooms[0].roomName}"`);
+    } else {
+      onShareMessage?.(res.message);
     }
   };
 
@@ -715,6 +760,33 @@ export const ReelsView: React.FC<ReelsViewProps> = React.memo(({
             }}
           />
 
+          {/* Daily 5 & Streak Pill */}
+          <Chip
+            icon={<LocalFireDepartmentIcon sx={{ fontSize: '16px !important', color: '#f59e0b !important' }} />}
+            label={`${devDna.todayCount}/5${devDna.streakDays > 0 ? ` · ${devDna.streakDays}d` : ''}`}
+            size="small"
+            onClick={(e) => {
+              e.stopPropagation();
+              triggerHaptic(8);
+              onOpenDevDna?.();
+            }}
+            sx={{
+              height: 36,
+              minHeight: '36px !important',
+              borderRadius: '18px',
+              px: 0.6,
+              fontSize: '0.8rem',
+              fontWeight: 800,
+              flexShrink: 0,
+              bgcolor: devDna.dailyCompleted
+                ? alpha('#10b981', isDark ? 0.2 : 0.14)
+                : alpha('#f59e0b', isDark ? 0.16 : 0.12),
+              color: 'text.primary',
+              border: `1px solid ${alpha(devDna.dailyCompleted ? '#10b981' : '#f59e0b', 0.35)}`,
+              cursor: 'pointer'
+            }}
+          />
+
           {/* Icon-Only Filter Button */}
           <IconButton
             onClick={(e) => setFilterAnchorEl(e.currentTarget)}
@@ -741,10 +813,10 @@ export const ReelsView: React.FC<ReelsViewProps> = React.memo(({
             sx={{
               display: 'flex',
               alignItems: 'center',
-              gap: 0.8,
+              gap: 0.85,
               overflowX: 'auto',
-              pt: 0.5,
-              pb: 0.2,
+              pt: 0.6,
+              pb: 0.3,
               WebkitOverflowScrolling: 'touch',
               '&::-webkit-scrollbar': { display: 'none' }
             }}
@@ -758,8 +830,9 @@ export const ReelsView: React.FC<ReelsViewProps> = React.memo(({
                   size="small"
                   onClick={() => handleSelectTrendingKeyword(item.query)}
                   sx={{
-                    height: 25,
-                    fontSize: '0.68rem',
+                    height: 30,
+                    minHeight: '30px !important',
+                    fontSize: '0.78rem',
                     fontWeight: isSelected ? 800 : 600,
                     bgcolor: isSelected
                       ? alpha(theme.palette.primary.main, isDark ? 0.25 : 0.18)
@@ -1087,7 +1160,10 @@ export const ReelsView: React.FC<ReelsViewProps> = React.memo(({
                 onClick={(e) => e.stopPropagation()}
                   sx={{
                     mb: 1.5,
-                    maxWidth: 'calc(100vw - 32px)',
+                    maxWidth: 'calc(100vw - 24px)',
+                    overflowX: 'auto',
+                    scrollbarWidth: 'none',
+                    '&::-webkit-scrollbar': { display: 'none' },
                     borderRadius: '28px',
                     bgcolor: 'var(--bg-menu)',
                     backgroundImage: 'none',
@@ -1095,16 +1171,16 @@ export const ReelsView: React.FC<ReelsViewProps> = React.memo(({
                     boxShadow: isDark
                       ? `0 20px 60px rgba(0,0,0,0.8), 0 0 24px ${alpha(theme.palette.primary.main, 0.3)}`
                       : '0 16px 48px rgba(0,0,0,0.18)',
-                    px: { xs: 1.4, sm: 1.8 },
-                    py: 1.2,
+                    px: { xs: 1.5, sm: 2 },
+                    py: 1.25,
                     display: 'flex',
                     flexDirection: 'row',
                     alignItems: 'center',
-                    gap: { xs: 1.2, sm: 1.6 }
+                    gap: { xs: 1.15, sm: 1.5 }
                   }}
                 >
                   {/* Star Action */}
-                  <Box sx={{ display: 'flex', flexDirection: 'column', alignItems: 'center' }}>
+                  <Box sx={{ display: 'flex', flexDirection: 'column', alignItems: 'center', flexShrink: 0 }}>
                     <IconButton
                       aria-label={activeIsStarred ? 'Unstar repository' : 'Star repository'}
                       onClick={(e) => {
@@ -1124,7 +1200,7 @@ export const ReelsView: React.FC<ReelsViewProps> = React.memo(({
                     >
                       {activeIsStarred ? <StarIcon sx={{ fontSize: 24 }} /> : <StarBorderIcon sx={{ fontSize: 24 }} />}
                     </IconButton>
-                    <Typography variant="caption" sx={{ fontSize: '0.65rem', fontWeight: 800, mt: 0.3, color: 'text.secondary' }}>
+                    <Typography variant="caption" sx={{ fontSize: '0.73rem', fontWeight: 800, mt: 0.35, color: 'text.secondary' }}>
                       {activeRepo.stargazers_count > 999
                         ? `${(activeRepo.stargazers_count / 1000).toFixed(1)}k`
                         : activeRepo.stargazers_count}
@@ -1132,7 +1208,7 @@ export const ReelsView: React.FC<ReelsViewProps> = React.memo(({
                   </Box>
 
                   {/* Vault Bookmark Action */}
-                  <Box sx={{ display: 'flex', flexDirection: 'column', alignItems: 'center' }}>
+                  <Box sx={{ display: 'flex', flexDirection: 'column', alignItems: 'center', flexShrink: 0 }}>
                     <IconButton
                       aria-label={activeIsBookmarked ? 'Remove from vault' : 'Save to vault'}
                       onClick={(e) => {
@@ -1153,13 +1229,34 @@ export const ReelsView: React.FC<ReelsViewProps> = React.memo(({
                     >
                       {activeIsBookmarked ? <BookmarkIcon sx={{ fontSize: 22 }} /> : <BookmarkBorderIcon sx={{ fontSize: 22 }} />}
                     </IconButton>
-                    <Typography variant="caption" sx={{ fontSize: '0.65rem', fontWeight: 800, mt: 0.3, color: 'text.secondary' }}>
+                    <Typography variant="caption" sx={{ fontSize: '0.73rem', fontWeight: 800, mt: 0.35, color: 'text.secondary' }}>
                       Vault
                     </Typography>
                   </Box>
 
+                  {/* Co-Watch with Friends Room */}
+                  <Box sx={{ display: 'flex', flexDirection: 'column', alignItems: 'center', flexShrink: 0 }}>
+                    <IconButton
+                      aria-label="Send to friend Co-Watch room"
+                      onClick={handleCoWatchActive}
+                      sx={{
+                        width: 44,
+                        height: 44,
+                        bgcolor: isDark ? 'rgba(16, 185, 129, 0.14)' : 'rgba(16, 185, 129, 0.1)',
+                        border: `1.5px solid ${alpha('#10b981', 0.35)}`,
+                        color: '#10b981',
+                        '&:active': { transform: 'scale(0.88)' }
+                      }}
+                    >
+                      <GroupIcon sx={{ fontSize: 21 }} />
+                    </IconButton>
+                    <Typography variant="caption" sx={{ fontSize: '0.73rem', fontWeight: 800, mt: 0.35, color: '#10b981' }}>
+                      Co-Watch
+                    </Typography>
+                  </Box>
+
                   {/* Full README Button */}
-                  <Box sx={{ display: 'flex', flexDirection: 'column', alignItems: 'center' }}>
+                  <Box sx={{ display: 'flex', flexDirection: 'column', alignItems: 'center', flexShrink: 0 }}>
                     <IconButton
                       aria-label="View repository README"
                       onClick={(e) => {
@@ -1177,13 +1274,13 @@ export const ReelsView: React.FC<ReelsViewProps> = React.memo(({
                     >
                       <MenuBookIcon sx={{ fontSize: 21 }} />
                     </IconButton>
-                    <Typography variant="caption" sx={{ fontSize: '0.65rem', fontWeight: 800, mt: 0.3, color: 'text.secondary' }}>
+                    <Typography variant="caption" sx={{ fontSize: '0.73rem', fontWeight: 800, mt: 0.35, color: 'text.secondary' }}>
                       Readme
                     </Typography>
                   </Box>
 
                   {/* Share Action */}
-                  <Box sx={{ display: 'flex', flexDirection: 'column', alignItems: 'center' }}>
+                  <Box sx={{ display: 'flex', flexDirection: 'column', alignItems: 'center', flexShrink: 0 }}>
                     <IconButton
                       aria-label="Share repository link"
                       onClick={handleShareActive}
@@ -1198,13 +1295,13 @@ export const ReelsView: React.FC<ReelsViewProps> = React.memo(({
                     >
                       <ShareIcon sx={{ fontSize: 20 }} />
                     </IconButton>
-                    <Typography variant="caption" sx={{ fontSize: '0.65rem', fontWeight: 800, mt: 0.3, color: 'text.secondary' }}>
+                    <Typography variant="caption" sx={{ fontSize: '0.73rem', fontWeight: 800, mt: 0.35, color: 'text.secondary' }}>
                       Share
                     </Typography>
                   </Box>
 
                   {/* Shareable Visual Card */}
-                  <Box sx={{ display: 'flex', flexDirection: 'column', alignItems: 'center' }}>
+                  <Box sx={{ display: 'flex', flexDirection: 'column', alignItems: 'center', flexShrink: 0 }}>
                     <IconButton
                       aria-label="Generate and share visual spotlight card"
                       onClick={handleGenerateCard}
@@ -1225,13 +1322,13 @@ export const ReelsView: React.FC<ReelsViewProps> = React.memo(({
                         <StyleIcon sx={{ fontSize: 20 }} />
                       )}
                     </IconButton>
-                    <Typography variant="caption" sx={{ fontSize: '0.65rem', fontWeight: 800, mt: 0.3, color: 'primary.main' }}>
+                    <Typography variant="caption" sx={{ fontSize: '0.73rem', fontWeight: 800, mt: 0.35, color: 'primary.main' }}>
                       {isGeneratingCard ? 'Exporting...' : 'Card'}
                     </Typography>
                   </Box>
 
                   {/* GitHub Action */}
-                  <Box sx={{ display: 'flex', flexDirection: 'column', alignItems: 'center' }}>
+                  <Box sx={{ display: 'flex', flexDirection: 'column', alignItems: 'center', flexShrink: 0 }}>
                     <IconButton
                       aria-label="Open repository on GitHub"
                       onClick={(e) => {
@@ -1249,7 +1346,7 @@ export const ReelsView: React.FC<ReelsViewProps> = React.memo(({
                     >
                       <OpenInNewIcon sx={{ fontSize: 19 }} />
                     </IconButton>
-                    <Typography variant="caption" sx={{ fontSize: '0.65rem', fontWeight: 800, mt: 0.3, color: 'text.secondary' }}>
+                    <Typography variant="caption" sx={{ fontSize: '0.73rem', fontWeight: 800, mt: 0.35, color: 'text.secondary' }}>
                       GitHub
                     </Typography>
                   </Box>
@@ -1329,8 +1426,8 @@ export const ReelsView: React.FC<ReelsViewProps> = React.memo(({
             }
           }}
         >
-          <KeyboardArrowUpIcon sx={{ fontSize: 18, color: theme.palette.primary.main }} />
-          <Typography variant="caption" sx={{ fontSize: '0.68rem', fontWeight: 800, color: 'text.secondary' }}>
+          <KeyboardArrowUpIcon sx={{ fontSize: 19, color: theme.palette.primary.main }} />
+          <Typography variant="caption" sx={{ fontSize: '0.78rem', fontWeight: 800, color: 'text.secondary' }}>
             Swipe up for next project
           </Typography>
         </Box>

@@ -19,6 +19,8 @@ import SecurityIcon from '@mui/icons-material/Security';
 import LanguageIcon from '@mui/icons-material/Language';
 import CloudQueueIcon from '@mui/icons-material/CloudQueue';
 import StorageIcon from '@mui/icons-material/Storage';
+import HubIcon from '@mui/icons-material/Hub';
+import BiotechIcon from '@mui/icons-material/Biotech';
 import CheckIcon from '@mui/icons-material/Check';
 import CategoryIcon from '@mui/icons-material/Category';
 import KeyboardArrowDownIcon from '@mui/icons-material/KeyboardArrowDown';
@@ -52,6 +54,8 @@ const ICONS_MAP: Record<string, React.ReactElement> = {
   Language: <LanguageIcon sx={{ fontSize: 16 }} />,
   CloudQueue: <CloudQueueIcon sx={{ fontSize: 16 }} />,
   Storage: <StorageIcon sx={{ fontSize: 16 }} />,
+  Hub: <HubIcon sx={{ fontSize: 16 }} />,
+  Biotech: <BiotechIcon sx={{ fontSize: 16 }} />,
 };
 
 export const CompactFilterBar = React.memo<CompactFilterBarProps>(({
@@ -86,19 +90,48 @@ export const CompactFilterBar = React.memo<CompactFilterBarProps>(({
     50000: '50k+ ★',
   };
 
+  const secondaryChipSx = {
+    height: 36,
+    borderRadius: '18px',
+    px: 0.9,
+    fontSize: '0.8rem',
+    fontWeight: 700,
+    whiteSpace: 'nowrap',
+    cursor: 'pointer',
+    flexShrink: 0,
+    userSelect: 'none',
+    WebkitUserSelect: 'none',
+    touchAction: 'manipulation',
+    bgcolor: theme.palette.mode === 'dark' ? 'rgba(255, 255, 255, 0.05)' : 'rgba(0, 0, 0, 0.04)',
+    borderColor: theme.palette.mode === 'dark' ? 'rgba(255, 255, 255, 0.12)' : 'rgba(0, 0, 0, 0.10)',
+    color: 'text.primary',
+    boxShadow:
+      theme.palette.mode === 'dark'
+        ? '0 2px 6px rgba(0,0,0,0.2), inset 0 1px 1px rgba(255,255,255,0.06)'
+        : '0 2px 4px rgba(0,0,0,0.03), inset 0 1px 1px rgba(255,255,255,0.5)',
+    '&:hover, &:focus, &:active, &.Mui-focusVisible': {
+      bgcolor: theme.palette.mode === 'dark' ? 'rgba(255, 255, 255, 0.10)' : 'rgba(0, 0, 0, 0.08)',
+      color: 'text.primary',
+    },
+    '& .MuiChip-deleteIcon': {
+      color: 'text.secondary',
+      mr: 0.4,
+    },
+  };
+
   return (
     <Box
       sx={{
         position: 'sticky',
-        top: 'calc(max(env(safe-area-inset-top, 0px), var(--status-bar-height, 44px)) + 63px)',
+        top: 'calc(max(env(safe-area-inset-top, 0px), var(--status-bar-height, 44px)) + 64px)',
         zIndex: 1100,
         display: 'flex',
         alignItems: 'center',
         justifyContent: 'center',
         gap: 1,
         overflowX: 'auto',
-        px: { xs: 1.5, sm: 2 },
-        py: 0.85,
+        px: { xs: 1.75, sm: 2.5 },
+        py: 1.05,
         scrollbarWidth: 'none',
         '&::-webkit-scrollbar': { display: 'none' },
         borderBottom: `1px solid ${alpha(theme.palette.divider, 0.7)}`,
@@ -110,20 +143,20 @@ export const CompactFilterBar = React.memo<CompactFilterBarProps>(({
         WebkitUserSelect: 'none'
       }}
     >
-      {/* ── 1. Category Combobox Filter (Replaces divided chips) ── */}
+      {/* ── 1. Category Combobox Filter ── */}
       <Chip
-        icon={ICONS_MAP[selectedCat?.icon] || <CategoryIcon sx={{ fontSize: 15 }} />}
+        icon={ICONS_MAP[selectedCat?.icon] || <CategoryIcon sx={{ fontSize: 16 }} />}
         label={selectedCat ? selectedCat.label : 'All Categories'}
-        deleteIcon={<KeyboardArrowDownIcon sx={{ fontSize: 15 }} />}
+        deleteIcon={<KeyboardArrowDownIcon sx={{ fontSize: 16 }} />}
         onDelete={(e) => setCategoryAnchor(e.currentTarget as HTMLElement)}
         onClick={(e) => setCategoryAnchor(e.currentTarget)}
         variant="outlined"
         sx={{
-          height: 32,
-          borderRadius: '16px',
-          px: 0.6,
-          fontSize: '0.75rem',
-          fontWeight: 700,
+          height: 36,
+          borderRadius: '18px',
+          px: 0.9,
+          fontSize: '0.8rem',
+          fontWeight: 800,
           whiteSpace: 'nowrap',
           cursor: 'pointer',
           flexShrink: 0,
@@ -146,7 +179,7 @@ export const CompactFilterBar = React.memo<CompactFilterBarProps>(({
           },
           '& .MuiChip-icon': {
             color: 'inherit',
-            fontSize: 16
+            fontSize: 17
           }
         }}
       />
@@ -155,86 +188,22 @@ export const CompactFilterBar = React.memo<CompactFilterBarProps>(({
       <Chip
         icon={sortLabels[sortOption].icon}
         label={sortLabels[sortOption].label}
-        deleteIcon={<KeyboardArrowDownIcon sx={{ fontSize: 15 }} />}
+        deleteIcon={<KeyboardArrowDownIcon sx={{ fontSize: 16 }} />}
         onDelete={(e) => setSortAnchor(e.currentTarget as HTMLElement)}
         onClick={(e) => setSortAnchor(e.currentTarget)}
         variant="outlined"
-        sx={{
-          height: 32,
-          borderRadius: '16px',
-          px: 0.6,
-          fontSize: '0.74rem',
-          fontWeight: 700,
-          whiteSpace: 'nowrap',
-          cursor: 'pointer',
-          flexShrink: 0,
-          userSelect: 'none',
-          WebkitUserSelect: 'none',
-          touchAction: 'manipulation',
-          bgcolor: theme.palette.mode === 'dark'
-            ? 'rgba(255, 255, 255, 0.05)'
-            : 'rgba(0, 0, 0, 0.04)',
-          borderColor: theme.palette.mode === 'dark'
-            ? 'rgba(255, 255, 255, 0.12)'
-            : 'rgba(0, 0, 0, 0.10)',
-          color: 'text.primary',
-          boxShadow: theme.palette.mode === 'dark'
-            ? '0 2px 6px rgba(0,0,0,0.2), inset 0 1px 1px rgba(255,255,255,0.06)'
-            : '0 2px 4px rgba(0,0,0,0.03), inset 0 1px 1px rgba(255,255,255,0.5)',
-          '&:hover, &:focus, &:active, &.Mui-focusVisible': {
-            bgcolor: theme.palette.mode === 'dark'
-              ? 'rgba(255, 255, 255, 0.10)'
-              : 'rgba(0, 0, 0, 0.08)',
-            color: 'text.primary'
-          },
-          '& .MuiChip-deleteIcon': {
-            color: 'text.secondary',
-            mr: 0.4
-          }
-        }}
+        sx={secondaryChipSx}
       />
 
       {/* ── 3. Min Stars Filter Combobox ── */}
       <Chip
-        icon={<TuneIcon sx={{ fontSize: 14 }} />}
+        icon={<TuneIcon sx={{ fontSize: 15 }} />}
         label={starLabels[minStars] || `${minStars}+ ★`}
-        deleteIcon={<KeyboardArrowDownIcon sx={{ fontSize: 15 }} />}
+        deleteIcon={<KeyboardArrowDownIcon sx={{ fontSize: 16 }} />}
         onDelete={(e) => setStarsAnchor(e.currentTarget as HTMLElement)}
         onClick={(e) => setStarsAnchor(e.currentTarget)}
         variant="outlined"
-        sx={{
-          height: 32,
-          borderRadius: '16px',
-          px: 0.6,
-          fontSize: '0.74rem',
-          fontWeight: 700,
-          whiteSpace: 'nowrap',
-          cursor: 'pointer',
-          flexShrink: 0,
-          userSelect: 'none',
-          WebkitUserSelect: 'none',
-          touchAction: 'manipulation',
-          bgcolor: theme.palette.mode === 'dark'
-            ? 'rgba(255, 255, 255, 0.05)'
-            : 'rgba(0, 0, 0, 0.04)',
-          borderColor: theme.palette.mode === 'dark'
-            ? 'rgba(255, 255, 255, 0.12)'
-            : 'rgba(0, 0, 0, 0.10)',
-          color: 'text.primary',
-          boxShadow: theme.palette.mode === 'dark'
-            ? '0 2px 6px rgba(0,0,0,0.2), inset 0 1px 1px rgba(255,255,255,0.06)'
-            : '0 2px 4px rgba(0,0,0,0.03), inset 0 1px 1px rgba(255,255,255,0.5)',
-          '&:hover, &:focus, &:active, &.Mui-focusVisible': {
-            bgcolor: theme.palette.mode === 'dark'
-              ? 'rgba(255, 255, 255, 0.10)'
-              : 'rgba(0, 0, 0, 0.08)',
-            color: 'text.primary'
-          },
-          '& .MuiChip-deleteIcon': {
-            color: 'text.secondary',
-            mr: 0.4
-          }
-        }}
+        sx={secondaryChipSx}
       />
 
       {/* ── Category Combobox Dropdown Menu ── */}

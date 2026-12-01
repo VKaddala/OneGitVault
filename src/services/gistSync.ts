@@ -8,6 +8,8 @@ import { Repository } from '../types';
 const GIST_FILENAME = 'onegitvault-bookmarks.json';
 const GIST_DESCRIPTION = 'OneGitVault Bookmarks — synced automatically';
 
+export const SHARED_ROOM_GIST_FILENAME = 'onegitvault-shared-room.json';
+
 interface GistFile {
   filename: string;
   content?: string;
@@ -23,7 +25,7 @@ interface GistResponse {
   html_url: string;
 }
 
-function sanitizeToken(token: string): string {
+export function sanitizeToken(token: string): string {
   if (!token) return '';
   return token.trim().replace(/^(Bearer|token)\s+/i, '').replace(/["']/g, '');
 }
@@ -38,7 +40,7 @@ function buildGistHeaders(token: string, useBearerPrefix: boolean = false): Head
   };
 }
 
-async function fetchGistWithFallback(
+export async function fetchGistWithFallback(
   url: string,
   options: RequestInit,
   token: string
@@ -76,6 +78,8 @@ async function findBookmarkGist(token: string): Promise<GistResponse | null> {
       gists.find(
         (g) =>
           !g.public &&
+          !(g.files && g.files[SHARED_ROOM_GIST_FILENAME]) &&
+          !(g.description && g.description.includes('OGV-Collab')) &&
           ((g.files && g.files[GIST_FILENAME]) ||
           g.description === GIST_DESCRIPTION ||
           (g.description && g.description.includes('OneGitVault')))

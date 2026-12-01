@@ -62,6 +62,13 @@ export const EXPLORE_CATEGORIES: Category[] = [
     description: 'Deep learning models, LLM frameworks, agentic workflows, and neural tools'
   },
   {
+    id: 'llm-evals',
+    label: 'LLM Evals & Red-Team',
+    icon: 'Biotech',
+    query: 'llm-evaluation OR prompt-injection OR synthetic-data in:name,description,topics stars:>=50',
+    description: 'Synthetic test generators, prompt injection scanners, hallucination benchmarks, and stress-testing harnesses'
+  },
+  {
     id: 'videography-media',
     label: 'Videography & Media',
     icon: 'VideoLibrary',

@@ -28,6 +28,7 @@ export interface Repository {
 export type CategoryId = 
   | 'all'
   | 'ai-ml'
+  | 'llm-evals'
   | 'web-frameworks'
   | 'devops-cloud'
   | 'developer-tools'

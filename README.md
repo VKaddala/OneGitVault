@@ -22,7 +22,7 @@
 
 | Platform | Latest Version | Package | Download Link |
 | :--- | :--- | :--- | :--- |
-| **Android Mobile** | **v2.0.2** 🚀 *(Native Core Update)* | `OneGitVault-Android-2.0.2.apk` | [**Download Android APK**](https://github.com/VKaddala/OneGitVault/releases/latest) |
+| **Android Mobile** | **v3.0.0** 🚀 *(Major Update)* | `OneGitVault-Android-3.0.0.apk` | [**Download Android APK**](https://github.com/VKaddala/OneGitVault/releases/latest) |
 | **Windows Desktop** | **v2.3.0** | `OneGitVault-Setup-2.3.0.exe` (~98 MB) | [**Download Windows Installer**](https://github.com/VKaddala/OneGitVault/releases/tag/v2.3.0) |
 
 ---
@@ -41,7 +41,7 @@ All powered by a blazing-fast **Native Android (Jetpack Compose)** UI and an ult
 
 ---
 
-## 📱 OneGitVault for Android — Native Core (v2.0.2)
+## 📱 OneGitVault for Android — Native Core (v3.0.0)
 
 ### 🎬 1. Spotlight Feed — "Reels for Developers"
 - **Infinite Vertical Discovery**: Effortlessly swipe through trending repositories like an Instagram or TikTok reel, optimized for 120Hz high-refresh mobile screens.
@@ -148,7 +148,7 @@ OneGitVault/
 ## 🚀 Quick Setup & Installation
 
 ### Option 1: Android Native APK (Recommended for Mobile)
-1. Download **`OneGitVault-Android-2.0.2.apk`** from [GitHub Releases](https://github.com/VKaddala/OneGitVault/releases/latest).
+1. Download **`OneGitVault-Android-3.0.0.apk`** from [GitHub Releases](https://github.com/VKaddala/OneGitVault/releases/latest).
 2. Install the `.apk` on any device running **Android 8.0 or higher**.
 3. Add the **Trending Repo** or **Vault Release Tracker** widget to your home screen!
 

@@ -160,6 +160,11 @@ data class MainUiState(
     val pendingApkInstall: Pair<java.io.File, ApkSecurityAudit>? = null,
     val publishingAwesome: Boolean = false,
     val publishedAwesomeUrl: String? = null,
+    val apkDownloadState: ApkDownloadState? = null,
+    val showUpdateDialog: Boolean = false,
+    val translatedSpotlightSummaries: Map<Long, ReadmeSummary> = emptyMap(),
+    val spotlightTranslatedIds: Set<Long> = emptySet(),
+    val translatingSpotlightId: Long? = null,
 )
 
 internal object VaultBatchOps {
@@ -281,6 +286,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private var aiLabJob: Job? = null
     private var detailJob: Job? = null
     private var translateJob: Job? = null
+    private var downloadJob: Job? = null
+    private var spotlightTranslateJob: Job? = null
     private val inFlightSummarySlugs = mutableSetOf<String>()
     private val summarySemaphore = Semaphore(2)
 
@@ -315,6 +322,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         aiLabJob?.cancel()
         detailJob?.cancel()
         translateJob?.cancel()
+        downloadJob?.cancel()
+        spotlightTranslateJob?.cancel()
         inFlightSummarySlugs.clear()
     }
 
@@ -445,6 +454,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             }
             launch { checkUserStatus() }
             launch { refreshInstalledApps() }
+            launch { runAppUpdateCheck(silent = true) }
             instantDiscover.firstOrNull()?.let { preloadSummary(it) }
         }
     }
@@ -1448,10 +1458,29 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         _ui.update { it.copy(pendingApkInstall = file to audit) }
     }
 
-    fun confirmPendingApkInstall() {
+    fun confirmPendingApkInstall(hostContext: android.content.Context = appContext) {
         val pair = _ui.value.pendingApkInstall ?: return
-        _ui.update { it.copy(pendingApkInstall = null) }
-        ApkInstaller.promptInstallApk(appContext, pair.first)
+        if (!ApkInstaller.canInstallPackages(hostContext)) {
+            ApkInstaller.openUnknownAppsPermissionSettings(hostContext)
+            showToast("Allow 'Install unknown apps' in Settings, then return to install.")
+            return
+        }
+        val launched = ApkInstaller.promptInstallApk(hostContext, pair.first)
+        if (launched.isSuccess) {
+            _ui.update { it.copy(pendingApkInstall = null) }
+        } else {
+            val errMsg = launched.exceptionOrNull()?.message ?: "Could not launch package installer."
+            showToast(errMsg)
+        }
+    }
+
+    fun onInstallPermissionSettingsReturned(hostContext: android.content.Context) {
+        if (_ui.value.pendingApkInstall == null) return
+        if (ApkInstaller.canInstallPackages(hostContext)) {
+            confirmPendingApkInstall(hostContext)
+        } else {
+            showToast("Permission not granted yet — enable 'Allow from this source' for OneGitVault.")
+        }
     }
 
     fun dismissPendingApkInstall(deleteFile: Boolean = false) {
@@ -2045,32 +2074,162 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun checkAppUpdates() {
+    fun checkAppUpdates() = runAppUpdateCheck(silent = false)
+
+    private fun runAppUpdateCheck(silent: Boolean) {
         viewModelScope.launch {
             _ui.update { it.copy(checkingUpdate = true) }
             val currentVer = io.onegitvault.app.BuildConfig.VERSION_NAME
             repo.checkAppUpdate(currentVer)
                 .onSuccess { info ->
                     _ui.update { it.copy(updateInfo = info, checkingUpdate = false) }
-                    if (!info.hasUpdate) showToast("OneGitVault v$currentVer is up to date!")
+                    if (!silent && !info.hasUpdate) showToast("OneGitVault v$currentVer is up to date!")
                 }
                 .onFailure { err ->
                     _ui.update { it.copy(checkingUpdate = false) }
-                    showToast(err.message ?: "Update check failed")
+                    if (!silent) showToast(err.message ?: "Update check failed")
                 }
+        }
+    }
+
+    fun setUpdateDialog(open: Boolean) {
+        _ui.update { it.copy(showUpdateDialog = open) }
+    }
+
+    fun cancelApkDownload() {
+        downloadJob?.cancel()
+        downloadJob = null
+        _ui.update { it.copy(apkDownloadState = null) }
+        showToast("APK download cancelled")
+    }
+
+    fun downloadApkWithProgress(asset: ReleaseAsset, repoForTracking: Repository? = null) {
+        if (!ApkInstaller.isTrustedDownloadUrl(asset.browserDownloadUrl)) {
+            showToast("Blocked untrusted download host.")
+            return
+        }
+        val compat = ApkInstaller.detectMobileAsset(asset.name, asset.contentType)
+        if (!compat.isCompatible) {
+            val reason = if (compat.abiLabel != null) {
+                "Incompatible ABI (${compat.abiLabel}) for this device."
+            } else {
+                "Download disabled: only mobile-compatible Android APKs are supported."
+            }
+            showToast(reason)
+            return
+        }
+        downloadJob?.cancel()
+        val cleanName = ApkInstaller.sanitizeApkFilename(asset.name)
+        _ui.update {
+            it.copy(
+                apkDownloadState = ApkDownloadState(
+                    filename = cleanName,
+                    downloadedBytes = 0L,
+                    totalBytes = asset.size.takeIf { s -> s > 0L } ?: -1L,
+                    statusText = "Connecting to GitHub...",
+                    isActive = true,
+                ),
+            )
+        }
+        downloadJob = viewModelScope.launch {
+            val result = ApkInstaller.downloadApkDirect(
+                context = appContext,
+                downloadUrl = asset.browserDownloadUrl,
+                filename = asset.name,
+                expectedSha256 = asset.digest,
+                onProgress = { dlBytes, totalBytes, status ->
+                    _ui.update { st ->
+                        st.copy(
+                            apkDownloadState = ApkDownloadState(
+                                filename = cleanName,
+                                downloadedBytes = dlBytes,
+                                totalBytes = if (totalBytes > 0L) totalBytes else (asset.size.takeIf { s -> s > 0L } ?: -1L),
+                                statusText = status,
+                                isActive = true,
+                            ),
+                        )
+                    }
+                },
+            )
+            _ui.update { it.copy(apkDownloadState = null) }
+            result.onSuccess { done ->
+                done.archiveInfo?.let { info ->
+                    repoForTracking?.let { linkInstalledPackage(it, info.packageName, info.versionName) }
+                }
+                if (done.savedToSystemDownloads) {
+                    showToast("Saved $cleanName to Downloads")
+                }
+                onApkSecurityAuditReady(done.file, done.audit)
+            }.onFailure { err ->
+                if (err !is kotlinx.coroutines.CancellationException) {
+                    showToast(err.message ?: "APK download failed")
+                }
+            }
         }
     }
 
     fun installSelfUpdateApk(info: AppUpdateInfo) {
         val url = info.apkDownloadUrl ?: return
         val name = info.apkName ?: "OneGitVault-${info.latestVersion}.apk"
-        ApkInstaller.startApkDownload(
-            context = appContext,
-            downloadUrl = url,
-            filename = name,
-            expectedSha256 = info.apkDigest,
-            onSecurityAuditReady = ::onApkSecurityAuditReady,
+        _ui.update { it.copy(showUpdateDialog = false) }
+        downloadApkWithProgress(
+            asset = ReleaseAsset(
+                name = name,
+                size = info.apkSize ?: 0L,
+                browserDownloadUrl = url,
+                contentType = "application/vnd.android.package-archive",
+                isApk = true,
+                digest = info.apkDigest,
+            ),
+            repoForTracking = null,
         )
+    }
+
+    fun toggleSpotlightCardTranslate(repository: Repository) {
+        val cur = _ui.value
+        val repoId = repository.id
+        if (cur.spotlightTranslatedIds.contains(repoId)) {
+            _ui.update { it.copy(spotlightTranslatedIds = it.spotlightTranslatedIds - repoId) }
+            return
+        }
+        if (cur.translatedSpotlightSummaries.containsKey(repoId)) {
+            _ui.update { it.copy(spotlightTranslatedIds = it.spotlightTranslatedIds + repoId) }
+            return
+        }
+        spotlightTranslateJob?.cancel()
+        spotlightTranslateJob = viewModelScope.launch {
+            _ui.update { it.copy(translatingSpotlightId = repoId) }
+            val baseSummary = _ui.value.readmeSummaries[repository.fullName]
+                ?: loadSummaryForRepoIfNeeded(repository)?.also { sum ->
+                    _ui.update { st ->
+                        st.copy(readmeSummaries = putBounded(st.readmeSummaries, repository.fullName, sum, maxSize = 60))
+                    }
+                }
+            val headlineSrc = baseSummary?.headline?.ifBlank { repository.description.orEmpty() }
+                ?: repository.description.orEmpty().ifBlank { repository.name }
+            val hlList = baseSummary?.highlights?.take(3).orEmpty()
+            val inputs = listOf(headlineSrc) + hlList
+            val (translatedList, didTranslate) = repo.translateBatch(inputs)
+            if (didTranslate && translatedList.isNotEmpty()) {
+                val trSummary = ReadmeSummary(
+                    headline = translatedList.firstOrNull()?.ifBlank { headlineSrc } ?: headlineSrc,
+                    highlights = translatedList.drop(1),
+                    heroMediaUrl = baseSummary?.heroMediaUrl,
+                )
+                _ui.update { st ->
+                    st.copy(
+                        translatedSpotlightSummaries = putBounded(st.translatedSpotlightSummaries, repoId, trSummary, maxSize = 40),
+                        spotlightTranslatedIds = st.spotlightTranslatedIds + repoId,
+                        translatingSpotlightId = if (st.translatingSpotlightId == repoId) null else st.translatingSpotlightId,
+                    )
+                }
+            } else {
+                _ui.update { st ->
+                    st.copy(translatingSpotlightId = if (st.translatingSpotlightId == repoId) null else st.translatingSpotlightId)
+                }
+                showToast("Already in English or no translatable text")
+            }
+        }
     }
 
     fun clearCacheStorage(): String {

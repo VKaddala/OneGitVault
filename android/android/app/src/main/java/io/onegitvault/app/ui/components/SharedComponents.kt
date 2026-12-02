@@ -98,6 +98,8 @@ fun SearchTopBar(
     user: GitHubUserProfile?,
     dna: DevDnaSnapshot,
     hasUpdate: Boolean,
+    updateInfo: AppUpdateInfo? = null,
+    onOpenUpdate: () -> Unit = {},
     onLiveQueryChange: ((String) -> Unit)? = null,
     onSearchGitHubFallback: ((String) -> Unit)? = null,
     onSubmitSearch: (String) -> Unit,
@@ -253,6 +255,37 @@ fun SearchTopBar(
                             modifier = Modifier.size(28.dp),
                         ) {
                             Icon(Icons.Rounded.Close, "Clear search", modifier = Modifier.size(16.dp))
+                        }
+                    }
+
+                    val showUpdatePill = !isFocused && activeSearchQuery.isBlank() && (hasUpdate || updateInfo?.hasUpdate == true)
+                    if (showUpdatePill) {
+                        Surface(
+                            onClick = onOpenUpdate,
+                            shape = CircleShape,
+                            color = OgvColors.Emerald.copy(alpha = 0.16f),
+                            border = BorderStroke(1.dp, OgvColors.Emerald.copy(alpha = 0.55f)),
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.SystemUpdate,
+                                    contentDescription = "Update available",
+                                    tint = OgvColors.Emerald,
+                                    modifier = Modifier.size(13.dp),
+                                )
+                                Text(
+                                    text = updateInfo?.latestVersion?.takeIf { it.isNotBlank() }?.let { "v$it" } ?: "Update",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = OgvColors.Emerald,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                )
+                            }
                         }
                     }
 

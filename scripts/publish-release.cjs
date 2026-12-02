@@ -30,58 +30,58 @@ const REPO_OWNER = 'VKaddala';
 const REPO_NAME = 'OneGitVault';
 const pkg = JSON.parse(fs.readFileSync(path.resolve(__dirname, '../package.json'), 'utf8'));
 const androidPkg = JSON.parse(fs.readFileSync(path.resolve(__dirname, '../android/package.json'), 'utf8'));
+const androidGradlePath = path.resolve(__dirname, '../android/android/app/build.gradle');
+const androidGradle = fs.existsSync(androidGradlePath) ? fs.readFileSync(androidGradlePath, 'utf8') : '';
+const gradleVersionMatch = androidGradle.match(/versionName\s+"([^"]+)"/);
 const VERSION = pkg.version;
-const ANDROID_VERSION = androidPkg.version;
+const ANDROID_VERSION = gradleVersionMatch ? gradleVersionMatch[1] : androidPkg.version;
 const IS_ANDROID_ONLY = process.argv.includes('--android');
+
+const apkPathForNotes = path.resolve(__dirname, `../release/setup/OneGitVault-Android-${ANDROID_VERSION}.apk`);
+const apkSizeMb = fs.existsSync(apkPathForNotes)
+  ? (fs.statSync(apkPathForNotes).size / (1024 * 1024)).toFixed(2)
+  : '10.2';
 
 const TAG_NAME = IS_ANDROID_ONLY ? `v${ANDROID_VERSION}` : `v${VERSION}`;
 const RELEASE_NAME = IS_ANDROID_ONLY
-  ? `v${ANDROID_VERSION} (Android Minor Update) — Multi-Topic Spotlight Search, PWA & Dual Pages Deployment, 401 Auth Auto-Recovery & Pure OLED Black Card`
-  : `v${VERSION} (Desktop) / v${ANDROID_VERSION} (Android) — Full-Screen Settings, List View, Modal Elimination & Native Status Bar`;
+  ? `OneGitVault v${ANDROID_VERSION} — Direct APK Downloader, Install Permission Guard, Launch Update Badge & Fast Spotlight Translation`
+  : `v${VERSION} (Desktop) / v${ANDROID_VERSION} (Android) — Native Core & Workstation Release`;
 
-const ANDROID_RELEASE_BODY = `## 🚀 What's New in OneGitVault Android v${ANDROID_VERSION} (Minor Update)
+const ANDROID_RELEASE_BODY = `## 🚀 What's New in OneGitVault Android v${ANDROID_VERSION}
 
-> **OneGitVault is a spotlighter for developers — something like an Instagram Reels and YouTube Shorts scroll for open-source repositories.**
+> **OneGitVault is a Spotlighter for Developers — like Reels & Shorts for GitHub open-source repositories, paired with a native Rust core.**
 
-### 🎯 1. Multi-Topic Interest Spotlight Search Fix
-- **Proper GitHub Search Boolean Syntax**: Fixed multi-interest queries in Spotlight feed by switching from broken parenthesized topic qualifiers to clean \`OR\` terms with \`in:name,description,topics\`.
-- **Zero 422 Unprocessable Errors**: Selecting multiple interests (e.g. Android + React + AI Agents) now streams 95,000+ diverse, high-quality repositories instead of an empty feed.
-- **Normalized Interest Slugs**: Standardized composite option tags across onboarding and settings for precision search matching.
+### 📦 1. Direct HTTPS APK Downloader & Public System \`Downloads\` Export
+- **Replaced Unreliable \`DownloadManager\`**: Stream release APKs directly over HTTPS with a 64 KB buffered pipeline, strict GitHub/CDN redirect host checks, and zero stalled background queues.
+- **Live Progress Card & Cancellation**: Displays real-time MB downloaded, percentage progress bar, verification status, and 1-tap cancel above the bottom navigation bar.
+- **Reliable System \`Downloads\` Save**: Exports downloaded APKs cleanly into Android's public \`Downloads\` folder via \`MediaStore.Downloads\` (Android 10+) with legacy storage fallback on Android 8–9.
+- **Pre-Install Integrity Checks**: Rejects HTML error/login pages, validates ZIP/APK magic headers before saving or prompting install, and verifies SHA-256 digests when provided.
 
-### 🌐 2. Dual GitHub Pages Web App & PWA Support
-- **Live Mobile Web Experience**: Android app is now deployed as an installable Progressive Web App (PWA) at \`https://vkaddala.github.io/OneGitVault/mobile/\`.
-- **Home Screen Installation**: Add OneGitVault directly to your mobile home screen with offline service worker caching and native standalone presentation.
-- **Smart Device Detection**: Desktop observatory at \`/\` auto-detects mobile devices and seamlessly routes to the mobile experience with 1-tap desktop switching.
+### 🔐 2. Interactive Install Permission Guard & Auto-Resume
+- **Manifest Install Permission Fix**: Declared missing \`REQUEST_INSTALL_PACKAGES\` (and \`WRITE_EXTERNAL_STORAGE\` \`maxSdkVersion="28"\` for older devices) so Android recognizes OneGitVault as an authorized app installer source.
+- **Pre-Install Permission Prompt ("Allow & Install")**: \`ApkSecurityAuditDialog\` checks \`canRequestPackageInstalls()\` upfront, explains Android's one-time *"Install unknown apps"* requirement, and keeps the downloaded APK parked safely across Settings navigation.
+- **Automatic Resume on Return**: Granting *"Allow from this source"* in Android Settings returns directly to OneGitVault and launches the package installer automatically via \`ActivityResultContracts.StartActivityForResult\`.
+- **Settings Permission Toggle & Hardened Intent Launch**: Added an **"Install Unknown Apps"** status & grant button in Settings, attached \`ClipData\` read URI grants, and added an \`ACTION_INSTALL_PACKAGE\` fallback.
 
-### 🔑 3. Authentication & 401 Auto-Recovery (No More Disappearing Requests)
-- **Automatic 401 Public Fallback**: Requests never freeze or disappear when a token expires or is revoked. The API client detects 401, clears the invalid token, and transparently re-issues the request via public guest access.
-- **1-Tap GitHub Web Redirect**: Instant token creation with pre-filled scopes (\`public_repo\`, \`gist\`) and description.
-- **Automatic Clipboard Token Detection**: Returning to the app auto-detects \`ghp_...\` on clipboard for 1-tap connection.
-- **Active User Profile & Live Quota**: Displays avatar, \`@username\`, and 5,000 req/hr rate limit badge with 1-tap disconnect.
+### 🔔 3. Always-On Launch Update Check & Search Bar Badge
+- **Automatic Startup Update Check**: Checks GitHub Releases on every app launch without blocking the UI.
+- **Search Bar Update Pill**: Surfaces a compact emerald **\`v${ANDROID_VERSION}\`** update notification badge directly inside the top Search Bar pill whenever a newer release is detected.
+- **One-Tap Update Dialog**: Tapping the badge opens release notes with a direct **"Download & Install"** button routed through the new streaming downloader & security auditor.
 
-### 🎬 4. Spotlight Infinite Scroll Loading & Caught-Up Cards
-- **End-of-Feed Snap Card**: Swiping to the end while fetching next batches now snaps into a branded loading card (*"Spotlighting Next Repositories…"*) with zero screen freeze.
-- **Floating Pill Indicator**: Non-blocking \`⟳ Loading next spotlight…\` pill at the bottom center while streaming repositories.
-- **Caught-Up End Card**: Celebratory *"You're All Caught Up! ✨"* card with 1-tap *"Back to Top"* button when reaching the end of the feed.
-- **Smooth Pre-fetch**: Widened scroll threshold so the next batch streams before you hit the bottom.
-
-### ⚡ 5. Pure OLED Black Spotlight Share Card & Instant Tap Responsiveness
-- **Pure OLED Black Visual Card**: Replaced slow DOM cloning with an ultra-fast HTML5 2D vector canvas painter. Produces a 100% pure black card (\`#000000\`) with zero grey/muddy box-shadow borders and razor-sharp typography.
-- **Lightning 20ms Card Generation**: Card export dropped from ~2.5s down to 20ms flat with zero UI freeze.
-- **Instant UI Tap Feedback**: Tapping the card header or repo title immediately opens repository details with active press animations and haptic feedback. Single-tap and double-tap actions are cleanly separated.
-
-### 🛡️ 6. Security Hardening & CodeQL Remediations
-- Comprehensive sanitization of markdown and untrusted URLs with strict protocol filtering and target attribute isolation.
-- Hardened token persistence and IPC boundaries.
+### 🌐 4. Symbol-Only Spotlight Translate & Faster Native Batch Translation
+- **One-Tap Translate Symbol on Spotlight Cards**: Added a compact, icon-only **Translate** button next to \`Details ›\` on every vertical Spotlight card (with inline progress spinner while translating).
+- **Accelerated Rust Batch Translation (\`translate_batch\`)**: Added \`TRANSLATE_AGENT\` with tight timeouts and up to 6 concurrent workers batching paragraphs/fields, speeding up Spotlight card and non-English README translation while keeping fenced code blocks intact.
 
 ---
 
-### 📦 Official Android Download
-| Platform | Binary | Version | Size | Verification |
-|---|---|---|---|---|
-| **Android** | **\`OneGitVault-Android-${ANDROID_VERSION}.apk\`** | v${ANDROID_VERSION} | ~1.78 MB | Release APK (v1 + v2 signature scheme, \`allowBackup=false\`) |
+### 📱 Official Android Download & Checksum Verification
+| Platform | Package | Version | Size | Verification |
+| :--- | :--- | :--- | :--- | :--- |
+| **Android (arm64-v8a, armeabi-v7a, x86_64)** | **\`OneGitVault-Android-${ANDROID_VERSION}.apk\`** | **v${ANDROID_VERSION}** | **${apkSizeMb} MB** | R8-minified Native Release APK (\`allowBackup=false\`, SHA-256 & APK Signer Auditor included) |
 
-*Built with Capacitor 6, React 18, TypeScript, Material UI 5, and Vite.*
+*Native Android (Kotlin + Jetpack Compose Material 3) powered by \`onegitvault_core\` Rust JNI + Protobuf engine.*
+
+**Full Changelog**: https://github.com/VKaddala/OneGitVault/compare/v3.0.0...v${ANDROID_VERSION}
 `;
 
 const RELEASE_BODY = IS_ANDROID_ONLY ? ANDROID_RELEASE_BODY : `## 🚀 What's New in Desktop v${VERSION} & Android v${ANDROID_VERSION}

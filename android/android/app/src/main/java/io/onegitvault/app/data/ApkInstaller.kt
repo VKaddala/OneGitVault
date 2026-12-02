@@ -1,28 +1,37 @@
 package io.onegitvault.app.data
 
-import android.app.DownloadManager
-import android.content.BroadcastReceiver
+import android.app.Activity
+import android.content.ClipData
+import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
-import android.content.IntentFilter
 import android.content.pm.ApplicationInfo
 import android.content.pm.PackageInfo
 import android.content.pm.PackageManager
 import android.content.pm.Signature
-import android.database.Cursor
 import android.net.Uri
 import android.os.Build
 import android.os.Environment
+import android.provider.MediaStore
 import android.provider.Settings
 import android.widget.Toast
-import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.io.BufferedInputStream
+import java.io.BufferedOutputStream
 import java.io.File
 import java.io.FileInputStream
+import java.io.FileOutputStream
+import java.net.HttpURLConnection
 import java.net.URL
 import java.security.MessageDigest
 import java.util.Locale
+import kotlin.coroutines.coroutineContext
 
 data class MobileAssetCompatibility(
     val isAndroidPackage: Boolean,
@@ -185,6 +194,210 @@ object ApkInstaller {
         return if (safe.lowercase(Locale.ROOT).endsWith(".apk")) safe else "$safe.apk"
     }
 
+    data class DownloadedApkResult(
+        val file: File,
+        val archiveInfo: InstalledAppSummary?,
+        val audit: ApkSecurityAudit,
+        val savedToSystemDownloads: Boolean,
+    )
+
+    private fun isTrustedRedirectUrl(rawUrl: String): Boolean {
+        return try {
+            val parsed = URL(rawUrl.trim())
+            if (!parsed.protocol.equals("https", ignoreCase = true)) return false
+            val host = parsed.host.lowercase(Locale.ROOT)
+            host == "github.com" ||
+                host.endsWith(".github.com") ||
+                host.endsWith(".githubusercontent.com") ||
+                host.endsWith(".s3.amazonaws.com") ||
+                host == "s3.amazonaws.com"
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    suspend fun downloadApkDirect(
+        context: Context,
+        downloadUrl: String,
+        filename: String,
+        expectedSha256: String? = null,
+        onProgress: (downloadedBytes: Long, totalBytes: Long, statusText: String) -> Unit = { _, _, _ -> },
+    ): Result<DownloadedApkResult> = withContext(Dispatchers.IO) {
+        if (!isTrustedDownloadUrl(downloadUrl)) {
+            return@withContext Result.failure(IllegalArgumentException("Blocked untrusted download host."))
+        }
+        val compat = detectMobileAsset(filename)
+        if (!compat.isCompatible) {
+            val reason = if (compat.abiLabel != null) {
+                "Incompatible ABI (${compat.abiLabel}) for this device."
+            } else {
+                "Download disabled: only mobile-compatible Android APKs are supported."
+            }
+            return@withContext Result.failure(IllegalArgumentException(reason))
+        }
+
+        val appCtx = context.applicationContext
+        val cleanName = sanitizeApkFilename(filename)
+        val outDir = File(appCtx.cacheDir, "apk_downloads").apply { mkdirs() }
+        val partFile = File(outDir, "$cleanName.part")
+        val finalFile = File(outDir, cleanName)
+        runCatching { partFile.delete() }
+
+        var conn: HttpURLConnection? = null
+        try {
+            var curUrl = downloadUrl.trim()
+            var redirectCount = 0
+            while (redirectCount < 6) {
+                coroutineContext.ensureActive()
+                onProgress(0L, -1L, if (redirectCount == 0) "Connecting to GitHub..." else "Following CDN mirror...")
+                val urlObj = URL(curUrl)
+                val nextConn = (urlObj.openConnection() as HttpURLConnection).apply {
+                    instanceFollowRedirects = false
+                    connectTimeout = 12_000
+                    readTimeout = 25_000
+                    setRequestProperty("User-Agent", "OneGitVault-Android/3.0.1")
+                    setRequestProperty("Accept", "*/*")
+                    setRequestProperty("Accept-Encoding", "identity")
+                }
+                val code = nextConn.responseCode
+                if (code in setOf(301, 302, 303, 307, 308)) {
+                    val loc = nextConn.getHeaderField("Location")?.trim()
+                    nextConn.disconnect()
+                    if (loc.isNullOrBlank()) {
+                        return@withContext Result.failure(IllegalStateException("Redirect location missing (HTTP $code)."))
+                    }
+                    val resolved = URL(urlObj, loc).toString()
+                    if (!isTrustedRedirectUrl(resolved)) {
+                        return@withContext Result.failure(SecurityException("Blocked untrusted redirect host."))
+                    }
+                    curUrl = resolved
+                    redirectCount++
+                    continue
+                }
+                conn = nextConn
+                break
+            }
+
+            val activeConn = conn ?: return@withContext Result.failure(IllegalStateException("Too many redirects."))
+            val statusCode = activeConn.responseCode
+            if (statusCode !in 200..299) {
+                return@withContext Result.failure(IllegalStateException("Download failed (HTTP $statusCode)."))
+            }
+            val respMime = activeConn.contentType.orEmpty().lowercase(Locale.ROOT)
+            if (respMime.contains("text/html")) {
+                return@withContext Result.failure(IllegalStateException("Download aborted: server returned a web page instead of an APK file."))
+            }
+
+            val totalBytes = activeConn.contentLengthLong
+            var downloaded = 0L
+            var lastNotifyMs = 0L
+
+            BufferedInputStream(activeConn.inputStream, 64 * 1024).use { input ->
+                BufferedOutputStream(FileOutputStream(partFile), 64 * 1024).use { output ->
+                    val buf = ByteArray(64 * 1024)
+                    while (true) {
+                        coroutineContext.ensureActive()
+                        val n = input.read(buf)
+                        if (n <= 0) break
+                        output.write(buf, 0, n)
+                        downloaded += n
+                        val now = System.currentTimeMillis()
+                        if (now - lastNotifyMs >= 100L) {
+                            lastNotifyMs = now
+                            onProgress(downloaded, totalBytes, "Downloading APK...")
+                        }
+                    }
+                    output.flush()
+                }
+            }
+
+            if (downloaded <= 0L || !partFile.exists()) {
+                return@withContext Result.failure(IllegalStateException("Downloaded APK file is empty."))
+            }
+            if (!isValidApkZipHeader(partFile)) {
+                runCatching { partFile.delete() }
+                return@withContext Result.failure(IllegalStateException("Downloaded file is not a valid Android APK archive."))
+            }
+
+            if (finalFile.exists()) finalFile.delete()
+            if (!partFile.renameTo(finalFile)) {
+                partFile.copyTo(finalFile, overwrite = true)
+                partFile.delete()
+            }
+
+            if (!expectedSha256.isNullOrBlank()) {
+                onProgress(downloaded, totalBytes, "Verifying SHA-256...")
+                val actual = computeSha256(finalFile)
+                val expectedHex = expectedSha256.removePrefix("sha256:").trim().lowercase(Locale.ROOT)
+                if (actual == null || actual != expectedHex) {
+                    finalFile.delete()
+                    return@withContext Result.failure(SecurityException("Security abort: APK SHA-256 checksum mismatch!"))
+                }
+            }
+
+            onProgress(downloaded, totalBytes, "Saving to Downloads & inspecting...")
+            val savedPublic = exportApkToSystemDownloads(appCtx, finalFile, cleanName)
+            val archiveInfo = inspectApkArchive(appCtx, finalFile)
+            val audit = auditApkSecurity(appCtx, finalFile)
+
+            Result.success(
+                DownloadedApkResult(
+                    file = finalFile,
+                    archiveInfo = archiveInfo,
+                    audit = audit,
+                    savedToSystemDownloads = savedPublic,
+                ),
+            )
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            runCatching { partFile.delete() }
+            throw e
+        } catch (e: Exception) {
+            runCatching { partFile.delete() }
+            Result.failure(e)
+        } finally {
+            runCatching { conn?.disconnect() }
+        }
+    }
+
+    private fun exportApkToSystemDownloads(context: Context, sourceFile: File, displayName: String): Boolean {
+        if (!sourceFile.exists()) return false
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            runCatching {
+                val resolver = context.contentResolver
+                val values = ContentValues().apply {
+                    put(MediaStore.Downloads.DISPLAY_NAME, displayName)
+                    put(MediaStore.Downloads.MIME_TYPE, "application/vnd.android.package-archive")
+                    put(MediaStore.Downloads.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS)
+                    put(MediaStore.Downloads.IS_PENDING, 1)
+                }
+                val itemUri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values) ?: return false
+                resolver.openOutputStream(itemUri)?.use { out ->
+                    FileInputStream(sourceFile).use { input ->
+                        input.copyTo(out, bufferSize = 64 * 1024)
+                    }
+                } ?: return false
+                val doneValues = ContentValues().apply {
+                    put(MediaStore.Downloads.IS_PENDING, 0)
+                }
+                resolver.update(itemUri, doneValues, null, null)
+                true
+            }.getOrDefault(false)
+        } else {
+            runCatching {
+                @Suppress("DEPRECATION")
+                val pubDir = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)
+                if (pubDir != null) {
+                    pubDir.mkdirs()
+                    val dest = File(pubDir, displayName)
+                    sourceFile.copyTo(dest, overwrite = true)
+                    true
+                } else false
+            }.getOrDefault(false)
+        }
+    }
+
+    private val fallbackDownloadScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
     fun startApkDownload(
         context: Context,
         downloadUrl: String,
@@ -197,7 +410,6 @@ object ApkInstaller {
             Toast.makeText(context, "Blocked untrusted download host.", Toast.LENGTH_LONG).show()
             return false
         }
-
         val compat = detectMobileAsset(filename)
         if (!compat.isCompatible) {
             val reason = if (compat.abiLabel != null) {
@@ -208,97 +420,26 @@ object ApkInstaller {
             Toast.makeText(context, reason, Toast.LENGTH_LONG).show()
             return false
         }
-
         val appCtx = context.applicationContext
         val cleanName = sanitizeApkFilename(filename)
-        val dm = appCtx.getSystemService(Context.DOWNLOAD_SERVICE) as? DownloadManager ?: return false
-
-        val request = DownloadManager.Request(Uri.parse(downloadUrl.trim())).apply {
-            setTitle(cleanName)
-            setDescription("Downloading via OneGitVault Native...")
-            setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
-            setMimeType("application/vnd.android.package-archive")
-            setDestinationInExternalFilesDir(appCtx, Environment.DIRECTORY_DOWNLOADS, cleanName)
-        }
-
-        val downloadId = dm.enqueue(request)
         Toast.makeText(appCtx, "Downloading $cleanName...", Toast.LENGTH_SHORT).show()
-
-        val receiver = object : BroadcastReceiver() {
-            override fun onReceive(ctx: Context, intent: Intent) {
-                val id = intent.getLongExtra(DownloadManager.EXTRA_DOWNLOAD_ID, -1L)
-                if (id != downloadId) return
-                val receiverCtx = ctx.applicationContext
-                runCatching { receiverCtx.unregisterReceiver(this) }
-
-                val pending = goAsync()
-                val handler = android.os.Handler(android.os.Looper.getMainLooper())
-                kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.IO).launch {
-                    var c: Cursor? = null
-                    try {
-                        val query = DownloadManager.Query().setFilterById(downloadId)
-                        c = dm.query(query)
-                        if (c != null && c.moveToFirst()) {
-                            val statusIdx = c.getColumnIndex(DownloadManager.COLUMN_STATUS)
-                            val status = if (statusIdx >= 0) c.getInt(statusIdx) else -1
-                            if (status == DownloadManager.STATUS_SUCCESSFUL) {
-                                val localUriIdx = c.getColumnIndex(DownloadManager.COLUMN_LOCAL_URI)
-                                val uriStr = if (localUriIdx >= 0) c.getString(localUriIdx) else null
-                                val file = uriStr?.let { Uri.parse(it).path?.let(::File) }
-                                    ?: File(receiverCtx.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS), cleanName)
-
-                                if (!expectedSha256.isNullOrBlank()) {
-                                    val actual = computeSha256(file)
-                                    val expectedHex = expectedSha256.removePrefix("sha256:").trim().lowercase(Locale.ROOT)
-                                    if (actual == null || actual != expectedHex) {
-                                        file.delete()
-                                        handler.post {
-                                            Toast.makeText(
-                                                receiverCtx,
-                                                "Security abort: APK SHA-256 checksum mismatch!",
-                                                Toast.LENGTH_LONG,
-                                            ).show()
-                                        }
-                                        return@launch
-                                    }
-                                }
-                                val archiveInfo = inspectApkArchive(receiverCtx, file)
-                                val securityAudit = if (onSecurityAuditReady != null) auditApkSecurity(receiverCtx, file) else null
-                                handler.post {
-                                    if (archiveInfo != null) {
-                                        onApkPackageDetected?.invoke(archiveInfo.packageName, archiveInfo.versionName)
-                                    }
-                                    if (onSecurityAuditReady != null && securityAudit != null) {
-                                        onSecurityAuditReady.invoke(file, securityAudit)
-                                    } else {
-                                        promptInstallApk(receiverCtx, file)
-                                    }
-                                }
-                            } else if (status == DownloadManager.STATUS_FAILED) {
-                                val reasonIdx = c.getColumnIndex(DownloadManager.COLUMN_REASON)
-                                val reason = if (reasonIdx >= 0) c.getInt(reasonIdx) else -1
-                                handler.post {
-                                    Toast.makeText(receiverCtx, "Download failed (error $reason)", Toast.LENGTH_SHORT).show()
-                                }
-                            }
-                        }
-                    } catch (e: Exception) {
-                        e.printStackTrace()
-                    } finally {
-                        c?.close()
-                        pending.finish()
+        fallbackDownloadScope.launch {
+            val res = downloadApkDirect(appCtx, downloadUrl, filename, expectedSha256)
+            withContext(Dispatchers.Main) {
+                res.onSuccess { done ->
+                    done.archiveInfo?.let { info ->
+                        onApkPackageDetected?.invoke(info.packageName, info.versionName)
                     }
+                    if (onSecurityAuditReady != null) {
+                        onSecurityAuditReady.invoke(done.file, done.audit)
+                    } else {
+                        promptInstallApk(appCtx, done.file)
+                    }
+                }.onFailure { err ->
+                    Toast.makeText(appCtx, err.message ?: "Download failed", Toast.LENGTH_LONG).show()
                 }
             }
         }
-
-        val filter = IntentFilter(DownloadManager.ACTION_DOWNLOAD_COMPLETE)
-        ContextCompat.registerReceiver(
-            appCtx,
-            receiver,
-            filter,
-            ContextCompat.RECEIVER_EXPORTED,
-        )
         return true
     }
 
@@ -319,23 +460,63 @@ object ApkInstaller {
         }
     }
 
-    fun promptInstallApk(context: Context, apkFile: File) {
-        if (!apkFile.exists()) return
-        try {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
-                !context.packageManager.canRequestPackageInstalls()
-            ) {
-                Toast.makeText(
-                    context,
-                    "Allow 'Install unknown apps' for OneGitVault, then retry install.",
-                    Toast.LENGTH_LONG,
-                ).show()
-                val permIntent = Intent(
-                    Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
-                    Uri.parse("package:${context.packageName}"),
-                ).apply { addFlags(Intent.FLAG_ACTIVITY_NEW_TASK) }
-                context.startActivity(permIntent)
-                return
+    private fun isValidApkZipHeader(file: File): Boolean {
+        return runCatching {
+            if (file.length() < 4L) return false
+            FileInputStream(file).use { fis ->
+                val header = ByteArray(4)
+                fis.read(header) == 4 &&
+                    header[0] == 0x50.toByte() &&
+                    header[1] == 0x4B.toByte() &&
+                    header[2] == 0x03.toByte() &&
+                    header[3] == 0x04.toByte()
+            }
+        }.getOrDefault(false)
+    }
+
+    fun canInstallPackages(context: Context): Boolean {
+        return Build.VERSION.SDK_INT < Build.VERSION_CODES.O ||
+            runCatching { context.packageManager.canRequestPackageInstalls() }.getOrDefault(false)
+    }
+
+    fun buildUnknownAppsPermissionIntent(context: Context): Intent {
+        return Intent(
+            Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+            Uri.parse("package:${context.packageName}"),
+        )
+    }
+
+    fun openUnknownAppsPermissionSettings(context: Context): Boolean {
+        val primary = buildUnknownAppsPermissionIntent(context).apply {
+            if (context !is Activity) addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        return runCatching {
+            context.startActivity(primary)
+            true
+        }.getOrElse {
+            val fallback = Intent(
+                Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                Uri.parse("package:${context.packageName}"),
+            ).apply {
+                if (context !is Activity) addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            runCatching {
+                context.startActivity(fallback)
+                true
+            }.getOrDefault(false)
+        }
+    }
+
+    fun promptInstallApk(context: Context, apkFile: File): Result<Unit> {
+        if (!apkFile.exists() || apkFile.length() <= 0L) {
+            return Result.failure(IllegalStateException("Downloaded APK file is missing or empty."))
+        }
+        return try {
+            if (!canInstallPackages(context)) {
+                openUnknownAppsPermissionSettings(context)
+                return Result.failure(
+                    SecurityException("Permission required: Allow 'Install unknown apps' for OneGitVault."),
+                )
             }
 
             val apkUri = FileProvider.getUriForFile(
@@ -343,13 +524,32 @@ object ApkInstaller {
                 "${context.packageName}.fileprovider",
                 apkFile,
             )
-            val installIntent = Intent(Intent.ACTION_VIEW).apply {
+            val viewIntent = Intent(Intent.ACTION_VIEW).apply {
                 setDataAndType(apkUri, "application/vnd.android.package-archive")
-                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                clipData = ClipData.newRawUri("APK package", apkUri)
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                if (context !is Activity) addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             }
-            context.startActivity(installIntent)
+            try {
+                context.startActivity(viewIntent)
+                Result.success(Unit)
+            } catch (_: Exception) {
+                @Suppress("DEPRECATION")
+                val fallbackInstall = Intent(Intent.ACTION_INSTALL_PACKAGE).apply {
+                    data = apkUri
+                    clipData = ClipData.newRawUri("APK package", apkUri)
+                    putExtra(Intent.EXTRA_NOT_UNKNOWN_SOURCE, true)
+                    putExtra(Intent.EXTRA_RETURN_RESULT, false)
+                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                    if (context !is Activity) addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+                context.startActivity(fallbackInstall)
+                Result.success(Unit)
+            }
         } catch (e: Exception) {
-            Toast.makeText(context, "Could not launch installer: ${e.message}", Toast.LENGTH_LONG).show()
+            val msg = e.message ?: "Could not launch Android package installer"
+            Toast.makeText(context, "Install failed: $msg", Toast.LENGTH_LONG).show()
+            Result.failure(e)
         }
     }
 

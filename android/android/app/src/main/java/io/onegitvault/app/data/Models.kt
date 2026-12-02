@@ -235,8 +235,8 @@ data class UserAndRateResult(
 @Serializable
 data class AppUpdateInfo(
     @SerialName("has_update") val hasUpdate: Boolean = false,
-    @SerialName("current_version") val currentVersion: String = "2.0.2",
-    @SerialName("latest_version") val latestVersion: String = "2.0.2",
+    @SerialName("current_version") val currentVersion: String = "3.0.1",
+    @SerialName("latest_version") val latestVersion: String = "3.0.1",
     @SerialName("release_name") val releaseName: String = "",
     @SerialName("release_body") val releaseBody: String = "",
     @SerialName("published_at") val publishedAt: String = "",
@@ -480,4 +480,13 @@ data class InstalledAppRepoMatch(
     val app: InstalledAppSummary,
     val repo: Repository?,
     val isAlreadyTracked: Boolean = false,
+)
+
+@Immutable
+data class ApkDownloadState(
+    val filename: String = "",
+    val downloadedBytes: Long = 0L,
+    val totalBytes: Long = -1L,
+    val statusText: String = "Connecting...",
+    val isActive: Boolean = true,
 )

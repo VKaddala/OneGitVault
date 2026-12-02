@@ -79,6 +79,7 @@ fun QrCodeMatrixView(
 @Composable
 fun ApkSecurityAuditDialog(
     audit: ApkSecurityAudit,
+    hasInstallPermission: Boolean = true,
     onConfirmInstall: () -> Unit,
     onDismiss: (deleteFile: Boolean) -> Unit,
 ) {
@@ -169,6 +170,41 @@ fun ApkSecurityAuditDialog(
                     }
                 }
 
+                if (!hasInstallPermission) {
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = OgvColors.Amber.copy(alpha = 0.14f),
+                        border = BorderStroke(1.dp, OgvColors.Amber.copy(alpha = 0.45f)),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(12.dp),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            verticalAlignment = Alignment.Top,
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Security,
+                                contentDescription = null,
+                                tint = OgvColors.Amber,
+                                modifier = Modifier.size(18.dp).padding(top = 1.dp),
+                            )
+                            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Text(
+                                    text = "Install Permission Needed Once",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.Bold,
+                                    color = OgvColors.Amber,
+                                )
+                                Text(
+                                    text = "Android requires allowing 'Install unknown apps' for OneGitVault before installing APKs directly. Tap 'Allow & Install' to enable it and resume automatically.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                        }
+                    }
+                }
+
                 val isUpgrade = !audit.installedVersionName.isNullOrBlank()
                 val sensitiveNew = audit.newPermissions.filter { it.isSensitive }
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -219,15 +255,25 @@ fun ApkSecurityAuditDialog(
         confirmButton = {
             Button(
                 onClick = onConfirmInstall,
-                colors = if (audit.signerMatchStatus == SignerMatchStatus.MISMATCH) {
+                colors = if (audit.signerMatchStatus == SignerMatchStatus.MISMATCH && hasInstallPermission) {
                     ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error)
                 } else {
                     ButtonDefaults.buttonColors()
                 },
             ) {
-                Icon(Icons.Rounded.InstallMobile, null, modifier = Modifier.size(17.dp))
+                Icon(
+                    imageVector = if (hasInstallPermission) Icons.Rounded.InstallMobile else Icons.Rounded.Security,
+                    contentDescription = null,
+                    modifier = Modifier.size(17.dp),
+                )
                 Spacer(Modifier.width(6.dp))
-                Text(if (audit.signerMatchStatus == SignerMatchStatus.MISMATCH) "Install Anyway" else "Install APK")
+                Text(
+                    when {
+                        !hasInstallPermission -> "Allow & Install"
+                        audit.signerMatchStatus == SignerMatchStatus.MISMATCH -> "Install Anyway"
+                        else -> "Install APK"
+                    },
+                )
             }
         },
         dismissButton = {
@@ -674,6 +720,209 @@ fun InstalledAppsDiscoveryDialog(
         },
         dismissButton = {
             TextButton(onClick = onDismiss) { Text("Close") }
+        },
+    )
+}
+
+@Composable
+fun ApkDownloadProgressCard(
+    downloadState: ApkDownloadState,
+    onCancel: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val downloadedMb = downloadState.downloadedBytes / (1024.0 * 1024.0)
+    val totalMb = downloadState.totalBytes / (1024.0 * 1024.0)
+    val fraction = if (downloadState.totalBytes > 0L) {
+        (downloadState.downloadedBytes.toFloat() / downloadState.totalBytes.toFloat()).coerceIn(0f, 1f)
+    } else {
+        -1f
+    }
+    val pct = if (fraction >= 0f) (fraction * 100f).toInt().coerceIn(0, 100) else -1
+    val isVerifying = downloadState.statusText.contains("Verif", ignoreCase = true) ||
+        downloadState.statusText.contains("Saving", ignoreCase = true)
+
+    Surface(
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(horizontal = 14.dp),
+        shape = RoundedCornerShape(18.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        border = BorderStroke(1.2.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)),
+        tonalElevation = 6.dp,
+        shadowElevation = 6.dp,
+    ) {
+        Column(
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Icon(
+                    imageVector = if (isVerifying) Icons.Rounded.VerifiedUser else Icons.Rounded.Download,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(20.dp),
+                )
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = downloadState.filename.ifBlank { "Downloading APK..." },
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    val subtitle = when {
+                        isVerifying -> downloadState.statusText
+                        pct >= 0 -> String.format(
+                            java.util.Locale.US,
+                            "%.1f / %.1f MB (%d%%) • %s",
+                            downloadedMb,
+                            totalMb,
+                            pct,
+                            downloadState.statusText.ifBlank { "Direct stream" },
+                        )
+                        downloadState.downloadedBytes > 0L -> String.format(
+                            java.util.Locale.US,
+                            "%.1f MB downloaded • %s",
+                            downloadedMb,
+                            downloadState.statusText.ifBlank { "Direct stream" },
+                        )
+                        else -> downloadState.statusText.ifBlank { "Connecting..." }
+                    }
+                    Text(
+                        text = subtitle,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                IconButton(
+                    onClick = onCancel,
+                    modifier = Modifier.size(28.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Close,
+                        contentDescription = "Cancel download",
+                        modifier = Modifier.size(16.dp),
+                    )
+                }
+            }
+
+            if (fraction >= 0f && !isVerifying) {
+                LinearProgressIndicator(
+                    progress = { fraction },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(5.dp)
+                        .clip(CircleShape),
+                )
+            } else {
+                LinearProgressIndicator(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(5.dp)
+                        .clip(CircleShape),
+                )
+            }
+        }
+    }
+}
+
+@Composable
+fun AppUpdateReadyDialog(
+    updateInfo: AppUpdateInfo,
+    onDownloadAndInstall: () -> Unit,
+    onOpenGitHub: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        icon = {
+            Icon(
+                imageVector = Icons.Rounded.SystemUpdate,
+                contentDescription = null,
+                tint = OgvColors.Emerald,
+            )
+        },
+        title = {
+            Text(
+                text = "Update v${updateInfo.latestVersion} Ready",
+                fontWeight = FontWeight.Bold,
+            )
+        },
+        text = {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = 320.dp)
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = OgvColors.Emerald.copy(alpha = 0.12f),
+                    border = BorderStroke(1.dp, OgvColors.Emerald.copy(alpha = 0.35f)),
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 8.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = "Installed: v${updateInfo.currentVersion}",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        Text(
+                            text = "Latest: v${updateInfo.latestVersion}",
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.Bold,
+                            color = OgvColors.Emerald,
+                        )
+                    }
+                }
+                if (updateInfo.releaseBody.isNotBlank()) {
+                    Text(
+                        text = updateInfo.releaseBody.trim(),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                } else {
+                    Text(
+                        text = "A newer release of OneGitVault is available on GitHub Releases. Downloads save directly to your Downloads folder and verify before installing.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = {
+                    onDismiss()
+                    onDownloadAndInstall()
+                },
+            ) {
+                Icon(Icons.Rounded.Download, null, modifier = Modifier.size(16.dp))
+                Spacer(Modifier.width(6.dp))
+                Text(if (!updateInfo.apkDownloadUrl.isNullOrBlank()) "Download & Install" else "View Release")
+            }
+        },
+        dismissButton = {
+            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                TextButton(onClick = onOpenGitHub) {
+                    Text("GitHub")
+                }
+                TextButton(onClick = onDismiss) {
+                    Text("Later")
+                }
+            }
         },
     )
 }

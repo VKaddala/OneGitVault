@@ -70,6 +70,7 @@ fun SpotlightScreen(
     onToggleStar: (Repository) -> Unit,
     onCoWatch: (Repository) -> Unit,
     onSmartShuffle: () -> Unit = {},
+    onToggleTranslateCard: (Repository) -> Unit = {},
 ) {
     val context = LocalContext.current
     val haptic = LocalHapticFeedback.current
@@ -146,9 +147,19 @@ fun SpotlightScreen(
             ) { page ->
                 val repo = repos.getOrNull(page) ?: return@VerticalPager
                 val isRepoBookmarked = bookmarkedIds.contains(repo.id)
+                val isCardTranslated = state.spotlightTranslatedIds.contains(repo.id)
+                val isCardTranslating = state.translatingSpotlightId == repo.id
+                val effectiveSummary = if (isCardTranslated) {
+                    state.translatedSpotlightSummaries[repo.id] ?: state.readmeSummaries[repo.fullName]
+                } else {
+                    state.readmeSummaries[repo.fullName]
+                }
                 SpotlightReelCard(
                     repo = repo,
-                    summary = state.readmeSummaries[repo.fullName],
+                    summary = effectiveSummary,
+                    isTranslated = isCardTranslated,
+                    isTranslating = isCardTranslating,
+                    onToggleTranslate = { onToggleTranslateCard(repo) },
                     onOpenRepo = { onOpenRepo(repo) },
                     onDoubleTapAddVault = {
                         haptic.performHapticFeedback(HapticFeedbackType.LongPress)
@@ -354,6 +365,9 @@ fun SpotlightScreen(
 private fun SpotlightReelCard(
     repo: Repository,
     summary: ReadmeSummary?,
+    isTranslated: Boolean,
+    isTranslating: Boolean,
+    onToggleTranslate: () -> Unit,
     onOpenRepo: () -> Unit,
     onDoubleTapAddVault: () -> Unit,
     onZoomImage: (String) -> Unit,
@@ -462,6 +476,38 @@ private fun SpotlightReelCard(
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                             )
+                            Surface(
+                                onClick = onToggleTranslate,
+                                enabled = !isTranslating,
+                                shape = CircleShape,
+                                color = if (isTranslated) {
+                                    MaterialTheme.colorScheme.primary.copy(alpha = 0.22f)
+                                } else {
+                                    MaterialTheme.colorScheme.surfaceContainerHigh
+                                },
+                                border = BorderStroke(
+                                    1.dp,
+                                    if (isTranslated) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant,
+                                ),
+                                modifier = Modifier.size(30.dp),
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    if (isTranslating) {
+                                        CircularProgressIndicator(
+                                            modifier = Modifier.size(14.dp),
+                                            strokeWidth = 1.8.dp,
+                                            color = MaterialTheme.colorScheme.primary,
+                                        )
+                                    } else {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Translate,
+                                            contentDescription = if (isTranslated) "Show original card" else "Translate card",
+                                            tint = if (isTranslated) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.size(16.dp),
+                                        )
+                                    }
+                                }
+                            }
                             Text(
                                 text = "Details ›",
                                 style = MaterialTheme.typography.labelMedium,

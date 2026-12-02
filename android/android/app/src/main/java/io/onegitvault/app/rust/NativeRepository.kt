@@ -64,6 +64,12 @@ class NativeRepository(private val prefs: SecurePrefs) {
     )
 
     @Serializable
+    private data class TranslateBatchWrapper(
+        val translated: List<String> = emptyList(),
+        val did_translate: Boolean = false,
+    )
+
+    @Serializable
     private data class AppRepoLookupWrapper(
         val repo: Repository? = null,
     )
@@ -562,5 +568,15 @@ class NativeRepository(private val prefs: SecurePrefs) {
         val res = RustJson.call<TranslateWrapper>("translate_markdown", payload)
             .getOrDefault(TranslateWrapper(translated = markdown, did_translate = false))
         res.translated to res.did_translate
+    }
+
+    suspend fun translateBatch(texts: List<String>): Pair<List<String>, Boolean> = withContext(Dispatchers.IO) {
+        if (texts.isEmpty()) return@withContext texts to false
+        val payload = buildJsonObject {
+            put("texts", codec.encodeToJsonElement(texts))
+        }.toString()
+        val res = RustJson.call<TranslateBatchWrapper>("translate_batch", payload)
+            .getOrDefault(TranslateBatchWrapper(translated = texts, did_translate = false))
+        res.translated.ifEmpty { texts } to res.did_translate
     }
 }

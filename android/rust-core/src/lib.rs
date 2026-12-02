@@ -401,7 +401,7 @@ fn handle_action(action: &str, p: &Value) -> Result<Value, String> {
 
         "check_app_update" => {
             let info = github_client::check_app_update(
-                &str_field(p, "current_version", "2.0.2"),
+                &str_field(p, "current_version", "3.0.1"),
                 &str_field(p, "token", ""),
             )?;
             serde_json::to_value(info).map_err(|e| e.to_string())
@@ -416,6 +416,16 @@ fn handle_action(action: &str, p: &Value) -> Result<Value, String> {
             let list =
                 github_client::check_vault_latest_releases(&names, &str_field(p, "token", ""));
             Ok(json!({ "releases": list }))
+        }
+
+        "translate_batch" => {
+            let texts: Vec<String> = p
+                .get("texts")
+                .cloned()
+                .and_then(|v| serde_json::from_value(v).ok())
+                .unwrap_or_default();
+            let (translated, did_translate) = github_client::translate_texts_batch(&texts);
+            Ok(json!({ "translated": translated, "did_translate": did_translate }))
         }
 
         other => Err(format!("Unknown RustCore action: {other}")),
@@ -761,6 +771,22 @@ mod tests {
         let tr_mixed: Value = serde_json::from_str(&dispatch_action("translate_markdown", &payload)).unwrap();
         assert_eq!(tr_mixed["ok"], true);
         assert!(!tr_mixed["data"]["translated"].as_str().unwrap_or("").contains('\0'));
+
+        // Verify translate_batch preserves order, handles empty/ASCII cleanly without network
+        let batch_empty: Value = serde_json::from_str(&dispatch_action("translate_batch", r#"{"texts":[]}"#)).unwrap();
+        assert_eq!(batch_empty["ok"], true);
+        assert_eq!(batch_empty["data"]["did_translate"], false);
+        assert_eq!(batch_empty["data"]["translated"].as_array().unwrap().len(), 0);
+
+        let batch_ascii: Value = serde_json::from_str(&dispatch_action(
+            "translate_batch",
+            r#"{"texts":["OneGitVault fast launcher","Kotlin + Rust engine"]}"#,
+        ))
+        .unwrap();
+        assert_eq!(batch_ascii["ok"], true);
+        assert_eq!(batch_ascii["data"]["did_translate"], false);
+        assert_eq!(batch_ascii["data"]["translated"][0], "OneGitVault fast launcher");
+        assert_eq!(batch_ascii["data"]["translated"][1], "Kotlin + Rust engine");
     }
 
     #[test]

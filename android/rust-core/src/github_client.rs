@@ -15,11 +15,12 @@ use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 const BASE_API: &str = "https://api.github.com";
-const UA: &str = "OneGitVault-Android/2.0.2";
+const UA: &str = "OneGitVault-Android/3.0.1";
 const PERSONAL_GIST_FILENAME: &str = "onegitvault-bookmarks.json";
 const PERSONAL_GIST_DESC: &str = "OneGitVault Bookmarks — synced automatically";
 
 static SHARED_AGENT: OnceLock<ureq::Agent> = OnceLock::new();
+static TRANSLATE_AGENT: OnceLock<ureq::Agent> = OnceLock::new();
 static SEARCH_CACHE: OnceLock<Mutex<HashMap<String, (Instant, FetchRepositoriesResult)>>> = OnceLock::new();
 static BUNDLE_CACHE: OnceLock<Mutex<HashMap<String, (Instant, RepoDetailBundle)>>> = OnceLock::new();
 static SUMMARY_CACHE: OnceLock<Mutex<HashMap<String, (Instant, ReadmeSummary)>>> = OnceLock::new();
@@ -60,6 +61,15 @@ fn shared_agent() -> &'static ureq::Agent {
         ureq::AgentBuilder::new()
             .timeout_connect(Duration::from_secs(6))
             .timeout(Duration::from_secs(12))
+            .build()
+    })
+}
+
+fn translate_agent() -> &'static ureq::Agent {
+    TRANSLATE_AGENT.get_or_init(|| {
+        ureq::AgentBuilder::new()
+            .timeout_connect(Duration::from_secs(3))
+            .timeout(Duration::from_secs(6))
             .build()
     })
 }
@@ -1762,49 +1772,63 @@ pub fn needs_translation(text: &str) -> bool {
     false
 }
 
+fn parse_gtx_json(val: &serde_json::Value) -> Option<String> {
+    let sentences = val.get(0).and_then(|v| v.as_array())?;
+    let mut out = String::new();
+    for seg in sentences {
+        if let Some(part) = seg.as_array().and_then(|a| a.first()).and_then(|s| s.as_str()) {
+            out.push_str(part);
+        }
+    }
+    let cleaned = out.trim();
+    if cleaned.is_empty() {
+        None
+    } else {
+        Some(cleaned.to_string())
+    }
+}
+
 fn translate_chunk_http(chunk: &str) -> Option<String> {
-    let agent = build_agent();
+    let agent = translate_agent();
     let encoded = encode_q(chunk);
 
-    // Primary: Google Clients5 Anycast Edge endpoint
-    let primary_url = format!(
-        "https://clients5.google.com/translate_a/t?client=dict-chrome-ex&sl=auto&tl=en&q={encoded}"
-    );
-    if let Ok(resp) = agent.get(&primary_url).set("User-Agent", UA).call() {
+    // Primary: Google Translate GTX POST (no URL query length cap, fast single round-trip)
+    let form_body = format!("q={encoded}");
+    if let Ok(resp) = agent
+        .post("https://translate.googleapis.com/translate_a/single?client=gtx&sl=auto&tl=en&dt=t")
+        .set("Content-Type", "application/x-www-form-urlencoded;charset=UTF-8")
+        .set("User-Agent", UA)
+        .send_string(&form_body)
+    {
         if let Ok(val) = resp.into_json::<serde_json::Value>() {
-            if let Some(arr) = val.as_array() {
-                let mut joined = String::new();
-                for item in arr {
-                    if let Some(s) = item.as_str() {
-                        joined.push_str(s);
-                    } else if let Some(inner) = item.as_array().and_then(|a| a.first()).and_then(|s| s.as_str()) {
-                        joined.push_str(inner);
-                    }
-                }
-                let cleaned = joined.trim();
-                if !cleaned.is_empty() {
-                    return Some(cleaned.to_string());
-                }
+            if let Some(res) = parse_gtx_json(&val) {
+                return Some(res);
             }
         }
     }
 
-    // Fallback: Google Translate GTX endpoint
-    let gtx_url = format!(
-        "https://translate.googleapis.com/translate_a/single?client=gtx&sl=auto&tl=en&dt=t&q={encoded}"
-    );
-    if let Ok(resp) = agent.get(&gtx_url).set("User-Agent", UA).call() {
-        if let Ok(val) = resp.into_json::<serde_json::Value>() {
-            if let Some(sentences) = val.get(0).and_then(|v| v.as_array()) {
-                let mut out = String::new();
-                for seg in sentences {
-                    if let Some(part) = seg.as_array().and_then(|a| a.first()).and_then(|s| s.as_str()) {
-                        out.push_str(part);
+    // Fallback: Bounded GET on Clients5 Anycast Edge
+    if encoded.len() <= 1_450 {
+        let primary_url = format!(
+            "https://clients5.google.com/translate_a/t?client=dict-chrome-ex&sl=auto&tl=en&q={encoded}"
+        );
+        if let Ok(resp) = agent.get(&primary_url).set("User-Agent", UA).call() {
+            if let Ok(val) = resp.into_json::<serde_json::Value>() {
+                if let Some(arr) = val.as_array() {
+                    let mut joined = String::new();
+                    for item in arr {
+                        if let Some(s) = item.as_str() {
+                            joined.push_str(s);
+                        } else if let Some(inner) =
+                            item.as_array().and_then(|a| a.first()).and_then(|s| s.as_str())
+                        {
+                            joined.push_str(inner);
+                        }
                     }
-                }
-                let cleaned = out.trim();
-                if !cleaned.is_empty() {
-                    return Some(cleaned.to_string());
+                    let cleaned = joined.trim();
+                    if !cleaned.is_empty() {
+                        return Some(cleaned.to_string());
+                    }
                 }
             }
         }
@@ -1847,7 +1871,7 @@ fn split_bounded_chunks(text: &str, max_bytes: usize) -> Vec<String> {
 }
 
 fn translate_paragraph_bounded(para: &str) -> Option<String> {
-    let subchunks = split_bounded_chunks(para, 420);
+    let subchunks = split_bounded_chunks(para, 1_400);
     if subchunks.len() == 1 {
         return translate_chunk_http(&subchunks[0]);
     }
@@ -1868,6 +1892,76 @@ fn translate_paragraph_bounded(para: &str) -> Option<String> {
     } else {
         None
     }
+}
+
+/// Fast single-round-trip batch translation for Spotlight cards (headline + highlights).
+pub fn translate_texts_batch(texts: &[String]) -> (Vec<String>, bool) {
+    let cleaned: Vec<String> = texts
+        .iter()
+        .map(|s| s.replace(['\r', '\n'], " ").trim().to_string())
+        .collect();
+    if cleaned.iter().all(|s| !needs_translation(s)) {
+        return (cleaned, false);
+    }
+    let cache_key = format!("trb|{}", cleaned.join("\n"));
+    if let Ok(guard) = translate_cache().lock() {
+        if let Some((ts, cached)) = guard.get(&cache_key) {
+            if ts.elapsed() < Duration::from_secs(900) {
+                let parts: Vec<String> = cached.lines().map(|l| l.to_string()).collect();
+                if parts.len() == cleaned.len() {
+                    return (parts, true);
+                }
+            }
+        }
+    }
+
+    let combined = cleaned.join("\n");
+    if let Some(tr) = translate_chunk_http(&combined) {
+        let lines: Vec<String> = tr.lines().map(|l| l.trim().to_string()).collect();
+        if lines.len() == cleaned.len() {
+            if let Ok(mut guard) = translate_cache().lock() {
+                bounded_cache_insert(&mut guard, cache_key, tr, Duration::from_secs(900), 60);
+            }
+            return (lines, true);
+        }
+    }
+
+    // Exact-count fallback if server merged a line: translate items concurrently in one scoped batch
+    let out: Vec<Mutex<Option<String>>> = (0..cleaned.len()).map(|_| Mutex::new(None)).collect();
+    std::thread::scope(|s| {
+        for (idx, item) in cleaned.iter().enumerate() {
+            if needs_translation(item) {
+                let slot = &out[idx];
+                s.spawn(move || {
+                    if let Some(tr) = translate_chunk_http(item) {
+                        if let Ok(mut g) = slot.lock() {
+                            *g = Some(tr);
+                        }
+                    }
+                });
+            }
+        }
+    });
+    let mut did_any = false;
+    let final_vec: Vec<String> = cleaned
+        .iter()
+        .enumerate()
+        .map(|(i, orig)| {
+            if let Ok(g) = out[i].lock() {
+                if let Some(tr) = g.as_ref() {
+                    did_any = true;
+                    return tr.clone();
+                }
+            }
+            orig.clone()
+        })
+        .collect();
+    if did_any {
+        if let Ok(mut guard) = translate_cache().lock() {
+            bounded_cache_insert(&mut guard, cache_key, final_vec.join("\n"), Duration::from_secs(900), 60);
+        }
+    }
+    (final_vec, did_any)
 }
 
 pub fn translate_markdown_to_english(markdown: &str) -> (String, bool) {
@@ -1927,37 +2021,73 @@ pub fn translate_markdown_to_english(markdown: &str) -> (String, bool) {
 
     let paragraphs: Vec<String> = masked
         .split("\n\n")
-        .take(45)
+        .take(55)
         .map(|s| s.to_string())
         .collect();
     let mut translated_paras = paragraphs.clone();
 
-    let work_items: Vec<(usize, String)> = paragraphs
-        .iter()
-        .enumerate()
-        .filter(|(_, p)| needs_translation(p))
-        .map(|(idx, p)| (idx, p.clone()))
-        .collect();
+    // Batch consecutive non-English paragraphs up to ~1,350 bytes so a whole README translates in ~3-5 POST calls!
+    struct ParaBatch {
+        indices: Vec<usize>,
+        combined: String,
+    }
+    let mut batches: Vec<ParaBatch> = Vec::new();
+    let mut cur_indices: Vec<usize> = Vec::new();
+    let mut cur_buf = String::new();
 
-    if work_items.is_empty() {
+    for (idx, p) in paragraphs.iter().enumerate() {
+        let translatable = !p.contains("__OGV_CODE_") && needs_translation(p);
+        if !translatable {
+            if !cur_indices.is_empty() {
+                batches.push(ParaBatch {
+                    indices: std::mem::take(&mut cur_indices),
+                    combined: std::mem::take(&mut cur_buf),
+                });
+            }
+            continue;
+        }
+        if !cur_buf.is_empty() && cur_buf.len() + p.len() + 2 > 1_350 {
+            batches.push(ParaBatch {
+                indices: std::mem::take(&mut cur_indices),
+                combined: std::mem::take(&mut cur_buf),
+            });
+        }
+        if !cur_buf.is_empty() {
+            cur_buf.push_str("\n\n");
+        }
+        cur_buf.push_str(p);
+        cur_indices.push(idx);
+    }
+    if !cur_indices.is_empty() {
+        batches.push(ParaBatch {
+            indices: cur_indices,
+            combined: cur_buf,
+        });
+    }
+
+    if batches.is_empty() {
         return (bounded_md.to_string(), false);
     }
 
-    // Bounded worker pool (max 3 threads) prevents pthread/TLS exhaustion on Android devices
-    let worker_count = work_items.len().min(3);
-    let queue = Mutex::new(work_items.into_iter());
-    let results: Mutex<Vec<(usize, Option<String>)>> = Mutex::new(Vec::new());
+    // Bounded 6-worker pool translates batched README chunks concurrently (~3-5x faster)
+    let worker_count = batches.len().min(6);
+    let queue = Mutex::new(batches.into_iter());
+    let results: Mutex<Vec<(Vec<usize>, Option<String>)>> = Mutex::new(Vec::new());
     std::thread::scope(|s| {
         for _ in 0..worker_count {
             s.spawn(|| {
                 let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| loop {
                     let next = queue.lock().ok().and_then(|mut q| q.next());
-                    let Some((idx, chunk)) = next else {
+                    let Some(batch) = next else {
                         break;
                     };
-                    let translated = translate_paragraph_bounded(&chunk);
+                    let translated = if batch.indices.len() == 1 && batch.combined.len() > 1_400 {
+                        translate_paragraph_bounded(&batch.combined)
+                    } else {
+                        translate_chunk_http(&batch.combined)
+                    };
                     if let Ok(mut out) = results.lock() {
-                        out.push((idx, translated));
+                        out.push((batch.indices, translated));
                     }
                 }));
             });
@@ -1966,15 +2096,34 @@ pub fn translate_markdown_to_english(markdown: &str) -> (String, bool) {
 
     let mut did_translate = false;
     if let Ok(done) = results.into_inner() {
-        for (idx, maybe_tr) in done {
-            if let Some(tr) = maybe_tr {
-                translated_paras[idx] = tr;
-                did_translate = true;
+        for (indices, maybe_tr) in done {
+            let Some(tr) = maybe_tr else {
+                continue;
+            };
+            did_translate = true;
+            if indices.len() == 1 {
+                translated_paras[indices[0]] = tr;
+            } else {
+                let parts: Vec<&str> = tr.split("\n\n").collect();
+                if parts.len() == indices.len() {
+                    for (slot_idx, orig_idx) in indices.iter().enumerate() {
+                        translated_paras[*orig_idx] = parts[slot_idx].to_string();
+                    }
+                } else {
+                    translated_paras[indices[0]] = tr;
+                    for &extra_idx in indices.iter().skip(1) {
+                        translated_paras[extra_idx].clear();
+                    }
+                }
             }
         }
     }
 
-    let mut restored = translated_paras.join("\n\n");
+    let mut restored = translated_paras
+        .into_iter()
+        .filter(|s| !s.is_empty())
+        .collect::<Vec<_>>()
+        .join("\n\n");
     for (idx, block) in code_blocks.iter().enumerate() {
         restored = restored.replace(&format!("__OGV_CODE_{idx}__"), block);
     }

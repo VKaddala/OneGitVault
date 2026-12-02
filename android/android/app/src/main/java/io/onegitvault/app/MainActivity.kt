@@ -13,6 +13,7 @@ import coil.decode.SvgDecoder
 import coil.disk.DiskCache
 import coil.memory.MemoryCache
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
@@ -39,6 +40,7 @@ import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
 import io.onegitvault.app.data.ApkInstaller
 import io.onegitvault.app.data.MainTab
+import io.onegitvault.app.data.ShareHelper
 import io.onegitvault.app.data.VaultUtils
 import io.onegitvault.app.ui.MainViewModel
 import io.onegitvault.app.ui.components.*
@@ -50,6 +52,7 @@ import java.util.concurrent.TimeUnit
 class MainActivity : ComponentActivity() {
 
     private val viewModel: MainViewModel by viewModels()
+    private val canInstallUnknownAppsState = mutableStateOf(false)
 
     private val notifPermissionLauncher =
         registerForActivityResult(ActivityResultContracts.RequestPermission()) { }
@@ -60,6 +63,7 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         enableHighRefreshRate()
         configureCoilImageLoader()
+        canInstallUnknownAppsState.value = ApkInstaller.canInstallPackages(this)
 
         scheduleVaultReleaseWorker()
         requestNotificationPermissionIfNeeded()
@@ -84,6 +88,10 @@ class MainActivity : ComponentActivity() {
                 OneGitVaultRoot(
                     viewModel = viewModel,
                     snackbarHostState = snackbarHostState,
+                    hasInstallPermission = canInstallUnknownAppsState.value,
+                    onRefreshInstallPermission = {
+                        canInstallUnknownAppsState.value = ApkInstaller.canInstallPackages(this)
+                    },
                 )
             }
         }
@@ -92,6 +100,7 @@ class MainActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         enableHighRefreshRate()
+        canInstallUnknownAppsState.value = ApkInstaller.canInstallPackages(this)
     }
 
     private fun configureCoilImageLoader() {
@@ -197,10 +206,18 @@ class MainActivity : ComponentActivity() {
 private fun OneGitVaultRoot(
     viewModel: MainViewModel,
     snackbarHostState: SnackbarHostState,
+    hasInstallPermission: Boolean,
+    onRefreshInstallPermission: () -> Unit,
 ) {
     val context = LocalContext.current
     val focusManager = LocalFocusManager.current
     val state by viewModel.ui.collectAsState()
+    val installPermissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.StartActivityForResult(),
+    ) {
+        onRefreshInstallPermission()
+        viewModel.onInstallPermissionSettingsReturned(context)
+    }
     val bookmarkedIds = remember(state.bookmarks) { state.bookmarks.map { it.id }.toHashSet() }
     val isRefreshingAny = (state.discoverLoading || state.trendingLoading || state.aiLabLoading || state.spotlightLoading) && state.detailRepo == null
 
@@ -334,6 +351,8 @@ private fun OneGitVaultRoot(
                     user = state.user,
                     dna = state.habitSnapshot,
                     hasUpdate = state.updateInfo?.hasUpdate == true,
+                    updateInfo = state.updateInfo,
+                    onOpenUpdate = { viewModel.setUpdateDialog(true) },
                     onLiveQueryChange = if (isVaultActive) viewModel::setVaultSearchQuery else null,
                     onSearchGitHubFallback = if (isVaultActive) {
                         { q -> viewModel.setDiscoverSearch(q, navigateToDiscover = true) }
@@ -358,16 +377,7 @@ private fun OneGitVaultRoot(
             },
         ) { innerPadding ->
             val downloadApkGuarded: (io.onegitvault.app.data.ReleaseAsset, io.onegitvault.app.data.Repository?) -> Unit = { asset, repoOwner ->
-                ApkInstaller.startApkDownload(
-                    context = context,
-                    downloadUrl = asset.browserDownloadUrl,
-                    filename = asset.name,
-                    expectedSha256 = asset.digest,
-                    onApkPackageDetected = { pkg, ver ->
-                        repoOwner?.let { viewModel.linkInstalledPackage(it, pkg, ver) }
-                    },
-                    onSecurityAuditReady = viewModel::onApkSecurityAuditReady,
-                )
+                viewModel.downloadApkWithProgress(asset, repoOwner)
             }
 
             HorizontalPager(
@@ -417,6 +427,7 @@ private fun OneGitVaultRoot(
                         onToggleStar = viewModel::toggleStar,
                         onCoWatch = viewModel::openCoWatchPicker,
                         onSmartShuffle = viewModel::smartShuffleSpotlight,
+                        onToggleTranslateCard = viewModel::toggleSpotlightCardTranslate,
                     )
 
                     MainTab.AI_LAB -> AiLabScreen(
@@ -560,28 +571,35 @@ private fun OneGitVaultRoot(
                 onLinkInstalledApp = { pkg, ver -> viewModel.linkInstalledPackage(detail, pkg, ver) },
                 onOpenRepo = viewModel::openRepoDetail,
                 onDownloadApk = { asset ->
-                    ApkInstaller.startApkDownload(
-                        context = context,
-                        downloadUrl = asset.browserDownloadUrl,
-                        filename = asset.name,
-                        expectedSha256 = asset.digest,
-                        onApkPackageDetected = { pkg, ver ->
-                            viewModel.linkInstalledPackage(detail, pkg, ver)
-                        },
-                        onSecurityAuditReady = viewModel::onApkSecurityAuditReady,
-                    )
+                    viewModel.downloadApkWithProgress(asset, detail)
                 },
             )
         }
 
-        // Top-level SnackbarHost renders cleanly above overlays (RepoDetail, Settings, Auth)
+        // Top-level APK download progress overlay & SnackbarHost render cleanly above overlays
         val hasOverlay = state.detailRepo != null || state.showSettingsDialog || state.showAuthDialog
+        state.apkDownloadState?.let { dl ->
+            ApkDownloadProgressCard(
+                downloadState = dl,
+                onCancel = viewModel::cancelApkDownload,
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .navigationBarsPadding()
+                    .padding(bottom = if (hasOverlay) 20.dp else 90.dp),
+            )
+        }
         SnackbarHost(
             hostState = snackbarHostState,
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .navigationBarsPadding()
-                .padding(bottom = if (hasOverlay) 20.dp else 88.dp),
+                .padding(
+                    bottom = when {
+                        state.apkDownloadState != null -> if (hasOverlay) 96.dp else 166.dp
+                        hasOverlay -> 20.dp
+                        else -> 88.dp
+                    },
+                ),
         )
     }
 
@@ -590,7 +608,19 @@ private fun OneGitVaultRoot(
     state.pendingApkInstall?.let { (_, audit) ->
         ApkSecurityAuditDialog(
             audit = audit,
-            onConfirmInstall = viewModel::confirmPendingApkInstall,
+            hasInstallPermission = hasInstallPermission,
+            onConfirmInstall = {
+                if (ApkInstaller.canInstallPackages(context)) {
+                    onRefreshInstallPermission()
+                    viewModel.confirmPendingApkInstall(context)
+                } else {
+                    runCatching {
+                        installPermissionLauncher.launch(ApkInstaller.buildUnknownAppsPermissionIntent(context))
+                    }.onFailure {
+                        viewModel.confirmPendingApkInstall(context)
+                    }
+                }
+            },
             onDismiss = viewModel::dismissPendingApkInstall,
         )
     }
@@ -610,6 +640,21 @@ private fun OneGitVaultRoot(
             userHandle = state.user?.login.orEmpty(),
             topVaultRepos = state.bookmarks.take(3).map { it.fullName },
             onDismiss = { viewModel.setDevDnaDialog(false) },
+        )
+    }
+
+    val updateInfo = state.updateInfo
+    if (state.showUpdateDialog && updateInfo != null && updateInfo.hasUpdate) {
+        AppUpdateReadyDialog(
+            updateInfo = updateInfo,
+            onDownloadAndInstall = { viewModel.installSelfUpdateApk(updateInfo) },
+            onOpenGitHub = {
+                viewModel.setUpdateDialog(false)
+                if (updateInfo.releaseUrl.isNotBlank()) {
+                    ShareHelper.openExternalUrl(context, updateInfo.releaseUrl)
+                }
+            },
+            onDismiss = { viewModel.setUpdateDialog(false) },
         )
     }
 }

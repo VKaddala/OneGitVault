@@ -51,6 +51,12 @@ fun SettingsScreen(
 ) {
     val context = LocalContext.current
     var cacheText by remember { mutableStateOf(ApkInstaller.estimateCacheMb(context)) }
+    var canInstallUnknownApps by remember { mutableStateOf(ApkInstaller.canInstallPackages(context)) }
+    val installPermLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.StartActivityForResult(),
+    ) {
+        canInstallUnknownApps = ApkInstaller.canInstallPackages(context)
+    }
     val allTopicChoices = listOf("android", "ai", "rust", "kotlin", "python", "typescript", "self-hosted", "security", "mcp")
     var showInterestsPicker by remember { mutableStateOf(false) }
 
@@ -407,6 +413,55 @@ fun SettingsScreen(
                                 Icon(Icons.Rounded.DeleteSweep, null, modifier = Modifier.size(16.dp))
                                 Spacer(Modifier.width(6.dp))
                                 Text("Clear")
+                            }
+                        }
+
+                        HorizontalDivider()
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                                Text("Install Unknown Apps", style = MaterialTheme.typography.bodyLarge)
+                                Text(
+                                    if (canInstallUnknownApps) {
+                                        "Allowed — OneGitVault can launch Android APK installs directly."
+                                    } else {
+                                        "Required once to install downloaded APKs directly."
+                                    },
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                            if (canInstallUnknownApps) {
+                                Surface(
+                                    color = OgvColors.Emerald.copy(alpha = 0.14f),
+                                    shape = RoundedCornerShape(8.dp),
+                                ) {
+                                    Text(
+                                        "ALLOWED",
+                                        color = OgvColors.Emerald,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.Bold,
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                                    )
+                                }
+                            } else {
+                                FilledTonalButton(
+                                    onClick = {
+                                        runCatching {
+                                            installPermLauncher.launch(ApkInstaller.buildUnknownAppsPermissionIntent(context))
+                                        }.onFailure {
+                                            ApkInstaller.openUnknownAppsPermissionSettings(context)
+                                        }
+                                    },
+                                ) {
+                                    Icon(Icons.Rounded.Security, null, modifier = Modifier.size(16.dp))
+                                    Spacer(Modifier.width(5.dp))
+                                    Text("Allow")
+                                }
                             }
                         }
 

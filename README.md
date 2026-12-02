@@ -22,7 +22,7 @@
 
 | Platform | Latest Version | Package | Download Link |
 | :--- | :--- | :--- | :--- |
-| **Android Mobile** | **v3.0.0** 🚀 *(Major Update)* | `OneGitVault-Android-3.0.0.apk` | [**Download Android APK**](https://github.com/VKaddala/OneGitVault/releases/latest) |
+| **Android Mobile** | **v3.0.1** 🚀 *(Patch & Fix Update)* | `OneGitVault-Android-3.0.1.apk` | [**Download Android APK**](https://github.com/VKaddala/OneGitVault/releases/latest) |
 | **Windows Desktop** | **v2.3.0** | `OneGitVault-Setup-2.3.0.exe` (~98 MB) | [**Download Windows Installer**](https://github.com/VKaddala/OneGitVault/releases/tag/v2.3.0) |
 
 ---
@@ -41,7 +41,7 @@ All powered by a blazing-fast **Native Android (Jetpack Compose)** UI and an ult
 
 ---
 
-## 📱 OneGitVault for Android — Native Core (v3.0.0)
+## 📱 OneGitVault for Android — Native Core (v3.0.1)
 
 ### 🎬 1. Spotlight Feed — "Reels for Developers"
 - **Infinite Vertical Discovery**: Effortlessly swipe through trending repositories like an Instagram or TikTok reel, optimized for 120Hz high-refresh mobile screens.
@@ -60,11 +60,11 @@ All powered by a blazing-fast **Native Android (Jetpack Compose)** UI and an ult
 - **Instant Join**: Invite friends via dynamic QR codes or deep links (`ogv://room/...`).
 - **Conflict-Free Merging**: Seamlessly merge "Your" picks and "Friend's" picks into a unified consensus feed.
 
-### 📦 4. Native APK Installer & Security Auditor
-- **Direct GitHub Releases**: Download `.apk` release assets directly from GitHub.
-- **SHA-256 Checksums**: Validates download integrity against developer-provided digests.
-- **Security Auditor**: Before installing, the app analyzes the APK's requested permissions, highlights sensitive capabilities (e.g., "Accessibility Service", "Display Over Apps"), and verifies the cryptographic signer against existing installed versions.
-- **Release Radar**: Automatically tracks installed GitHub apps and notifies you when a new release tag drops.
+### 📦 4. Direct APK Downloader, Permission Guard & Security Auditor
+- **Direct HTTPS Streaming & Public Downloads**: Streams `.apk` assets directly from trusted GitHub/CDN URLs with a live MB/percentage progress card, ZIP/APK header & SHA-256 verification, and reliable saving into your device's system `Downloads` folder.
+- **Interactive Install Permission & Auto-Resume**: Guides you through Android's `"Install unknown apps"` permission (`REQUEST_INSTALL_PACKAGES`) before launching the installer and automatically resumes installation once granted.
+- **Launch Update Badge in Search Bar**: Checks GitHub Releases on launch and surfaces an actionable update pill directly inside the top search bar.
+- **Security Auditor & Release Radar**: Analyzes requested APK permissions, verifies cryptographic signer fingerprints against installed apps, and tracks updates for your installed GitHub APKs.
 
 ### 🛡️ 5. The Living Vault & Desktop Handoff
 - **Local-First Folders**: Organize your saved repositories into custom Vault Folders.
@@ -74,7 +74,7 @@ All powered by a blazing-fast **Native Android (Jetpack Compose)** UI and an ult
 ### 🧬 6. Habit Tracking & Dev DNA Cards
 - **Developer Streaks**: Track your daily repo discovery streaks and rank up (e.g., "Stack Tinkerer" -> "Vault Legend").
 - **Pure OLED Social Cards**: Generate stunning, high-DPI social media share cards for your Dev DNA or specific repositories.
-- **Smart Translation**: Automatically detects foreign language READMEs (CJK/European) and seamlessly translates them to English in the background without destroying fenced code blocks.
+- **Fast Spotlight & README Translation**: Tap the symbol-only translate button directly on any Spotlight card (`Translate`) or in README details powered by the Rust `translate_batch` parallel translator, preserving fenced code blocks.
 
 ---
 
@@ -148,7 +148,7 @@ OneGitVault/
 ## 🚀 Quick Setup & Installation
 
 ### Option 1: Android Native APK (Recommended for Mobile)
-1. Download **`OneGitVault-Android-3.0.0.apk`** from [GitHub Releases](https://github.com/VKaddala/OneGitVault/releases/latest).
+1. Download **`OneGitVault-Android-3.0.1.apk`** from [GitHub Releases](https://github.com/VKaddala/OneGitVault/releases/latest).
 2. Install the `.apk` on any device running **Android 8.0 or higher**.
 3. Add the **Trending Repo** or **Vault Release Tracker** widget to your home screen!
 

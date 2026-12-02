@@ -23,7 +23,9 @@ import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.encodeToString
 import java.util.UUID
+import androidx.compose.runtime.Stable
 
+@Stable
 data class MainUiState(
     val activeTab: MainTab = MainTab.DISCOVER,
     val themeMode: AppThemeMode = AppThemeMode.DARK,
@@ -627,6 +629,19 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         loadSpotlightFeed(reset = true)
     }
 
+    private val seenSpotlightIds = mutableSetOf<Long>()
+
+    fun smartShuffleSpotlight() {
+        val list = _ui.value.spotlightRepos.ifEmpty { return }
+        viewModelScope.launch(Dispatchers.Default) {
+            val seenIds = _ui.value.viewHistory.map { it.id }.toSet() + seenSpotlightIds
+            val unseen = list.filter { it.id !in seenIds }.shuffled()
+            val seen = list.filter { it.id in seenIds }.shuffled()
+            val shuffledList = (unseen + seen).ifEmpty { list.shuffled() }
+            _ui.update { it.copy(spotlightRepos = shuffledList, spotlightPage = 1) }
+        }
+    }
+
     fun setSpotlightSort(sort: String) {
         _ui.update { it.copy(spotlightSort = sort, spotlightPage = 1) }
         persistTabFilters()
@@ -670,6 +685,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val list = _ui.value.spotlightRepos
         if (index in list.indices) {
             val item = list[index]
+            seenSpotlightIds.add(item.id)
             recordEngagement(item, "view")
             recordViewedRepo(item)
             preloadSummary(item)
@@ -921,8 +937,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         if (isFreshCache) return
 
         detailJob = viewModelScope.launch {
-            repo.fetchRepoDetailBundle(repository, forceRefresh = forceRefresh)
-                .onSuccess { bundle ->
+            val result = kotlinx.coroutines.withTimeoutOrNull(8000) {
+                repo.fetchRepoDetailBundle(repository, forceRefresh = forceRefresh)
+            }
+            if (result != null) {
+                result.onSuccess { bundle ->
                     if (_ui.value.bookmarks.any { it.id == bundle.repo.id }) {
                         prefs.saveOfflineRepoBundle(bundle)
                     }
@@ -936,13 +955,32 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                             readmeSummaries = putBounded(st.readmeSummaries, bundle.repo.fullName, bundle.summary, maxSize = 60),
                         )
                     }
-                }
-                .onFailure {
+                }.onFailure {
                     _ui.update { st ->
                         if (st.detailRepo?.id != repository.id) st
-                        else st.copy(detailLoading = false)
+                        else {
+                            val fallback = st.detailBundle ?: RepoDetailBundle(
+                                repo = repository,
+                                readmeMarkdown = repository.description.orEmpty(),
+                                summary = ReadmeSummary(headline = repository.description ?: "Repository overview"),
+                            )
+                            st.copy(detailBundle = fallback, detailLoading = false)
+                        }
                     }
                 }
+            } else {
+                _ui.update { st ->
+                    if (st.detailRepo?.id != repository.id) st
+                    else {
+                        val fallback = st.detailBundle ?: RepoDetailBundle(
+                            repo = repository,
+                            readmeMarkdown = repository.description.orEmpty(),
+                            summary = ReadmeSummary(headline = repository.description ?: "Repository overview"),
+                        )
+                        st.copy(detailBundle = fallback, detailLoading = false)
+                    }
+                }
+            }
         }
     }
 

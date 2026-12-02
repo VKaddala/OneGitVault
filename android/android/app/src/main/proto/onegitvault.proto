@@ -1,0 +1,18 @@
+syntax = "proto3";
+
+package onegitvault;
+
+option java_package = "io.onegitvault.app.rust";
+option java_multiple_files = true;
+
+// Request and Response wrapper for JNI
+message JniRequest {
+    string action = 1;
+    bytes payload = 2; // Can be JSON or a serialized proto depending on the action
+}
+
+message JniResponse {
+    bool ok = 1;
+    bytes data = 2;
+    optional string error = 3;
+}

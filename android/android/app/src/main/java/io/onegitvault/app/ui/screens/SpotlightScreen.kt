@@ -69,6 +69,7 @@ fun SpotlightScreen(
     onToggleBookmark: (Repository) -> Unit,
     onToggleStar: (Repository) -> Unit,
     onCoWatch: (Repository) -> Unit,
+    onSmartShuffle: () -> Unit = {},
 ) {
     val context = LocalContext.current
     val haptic = LocalHapticFeedback.current
@@ -228,6 +229,16 @@ fun SpotlightScreen(
                                     color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f),
                                 )
                             }
+                            QuickDockButton(
+                                icon = Icons.Rounded.Casino,
+                                label = "Shuffle",
+                                tintPrimary = true,
+                                onClick = {
+                                    actionsExpanded = false
+                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    onSmartShuffle()
+                                },
+                            )
                             QuickDockButton(
                                 icon = Icons.Rounded.StarOutline,
                                 label = formatCompactCount(activeRepo.stargazersCount),

@@ -1561,11 +1561,15 @@ private fun FriendsSharedRoomsTab(
                             Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                                 Text("Scan to Join Instantly", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
                                 Text(myCode, style = MaterialTheme.typography.labelSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Row(
+                                    modifier = Modifier.horizontalScroll(rememberScrollState()),
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
                                     FilledTonalButton(
                                         onClick = { ShareHelper.copyText(context, "Room Link", deepLink, "Copied deep link!") },
                                         contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
-                                        modifier = Modifier.height(30.dp),
+                                        modifier = Modifier.height(32.dp),
                                     ) {
                                         Icon(Icons.Rounded.ContentCopy, null, modifier = Modifier.size(14.dp))
                                         Spacer(Modifier.width(4.dp))
@@ -1574,11 +1578,11 @@ private fun FriendsSharedRoomsTab(
                                     FilledTonalButton(
                                         onClick = { ShareHelper.shareQrInviteImage(context, activeRoom.roomName, deepLink, myCode) },
                                         contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
-                                        modifier = Modifier.height(30.dp),
+                                        modifier = Modifier.height(32.dp),
                                     ) {
                                         Icon(Icons.Rounded.QrCode2, null, modifier = Modifier.size(14.dp))
                                         Spacer(Modifier.width(4.dp))
-                                        Text("Share QR", style = MaterialTheme.typography.labelSmall)
+                                        Text("Share QR", style = MaterialTheme.typography.labelSmall, maxLines = 1)
                                     }
                                 }
                             }

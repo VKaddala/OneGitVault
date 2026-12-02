@@ -911,6 +911,64 @@ struct RawRelease {
     assets: Vec<ReleaseAsset>,
 }
 
+pub fn decode_base64_utf8(encoded: &str) -> Option<String> {
+    let clean: String = encoded.chars().filter(|c| !c.is_whitespace()).collect();
+    let bytes = clean.as_bytes();
+    let mut out = Vec::with_capacity((bytes.len() * 3) / 4);
+
+    let decode_char = |b: u8| -> Option<u8> {
+        match b {
+            b'A'..=b'Z' => Some(b - b'A'),
+            b'a'..=b'z' => Some(b - b'a' + 26),
+            b'0'..=b'9' => Some(b - b'0' + 52),
+            b'+' | b'-' => Some(62),
+            b'/' | b'_' => Some(63),
+            b'=' => Some(0),
+            _ => None,
+        }
+    };
+
+    let mut i = 0;
+    while i < bytes.len() {
+        if i + 3 >= bytes.len() {
+            break;
+        }
+        let b0 = decode_char(bytes[i])?;
+        let b1 = decode_char(bytes[i + 1])?;
+        let b2 = decode_char(bytes[i + 2])?;
+        let b3 = decode_char(bytes[i + 3])?;
+
+        let triple = ((b0 as u32) << 18) | ((b1 as u32) << 12) | ((b2 as u32) << 6) | (b3 as u32);
+
+        out.push(((triple >> 16) & 0xFF) as u8);
+        if bytes[i + 2] != b'=' {
+            out.push(((triple >> 8) & 0xFF) as u8);
+        }
+        if bytes[i + 3] != b'=' {
+            out.push((triple & 0xFF) as u8);
+        }
+        i += 4;
+    }
+    String::from_utf8(out).ok()
+}
+
+pub fn extract_readme_text(raw_text: &str) -> String {
+    let trimmed = raw_text.trim();
+    if trimmed.is_empty() {
+        return String::new();
+    }
+    if trimmed.starts_with('{') && trimmed.ends_with('}') {
+        if let Ok(v) = serde_json::from_str::<serde_json::Value>(trimmed) {
+            if v.get("encoding").and_then(|e| e.as_str()) == Some("base64") {
+                if let Some(content_str) = v.get("content").and_then(|c| c.as_str()) {
+                    return decode_base64_utf8(content_str).unwrap_or_default();
+                }
+            }
+        }
+    }
+    trimmed.to_string()
+}
+
 pub fn fetch_repo_detail_bundle(
     repo_opt: Option<Repository>,
     full_name: &str,
@@ -972,7 +1030,7 @@ pub fn fetch_repo_detail_bundle(
     });
 
     let mut readme_markdown = match readme_res {
-        Some(Ok((s, txt))) if (200..300).contains(&s) && !txt.trim().is_empty() => txt,
+        Some(Ok((s, txt))) if (200..300).contains(&s) => extract_readme_text(&txt),
         _ => String::new(),
     };
     if readme_markdown.is_empty() {
@@ -982,11 +1040,13 @@ pub fn fetch_repo_detail_bundle(
         } else {
             repo.default_branch.trim()
         };
-        let branches: Vec<&str> = if repo.default_branch.trim().is_empty() {
-            vec!["main", "master"]
-        } else {
-            vec![default_br]
-        };
+        let mut branches = vec![default_br];
+        for br in ["main", "master", "dev", "develop"] {
+            if !branches.contains(&br) {
+                branches.push(br);
+            }
+        }
+
         let candidates = [
             "README.md",
             "readme.md",
@@ -1004,8 +1064,9 @@ pub fn fetch_repo_detail_bundle(
                     Ok(resp) => {
                         if (200..300).contains(&resp.status()) {
                             let txt = read_bounded_utf8(resp, 256 * 1024);
-                            if !txt.trim().is_empty() {
-                                readme_markdown = txt;
+                            let extracted = extract_readme_text(&txt);
+                            if !extracted.trim().is_empty() {
+                                readme_markdown = extracted;
                                 break 'raw_loop;
                             }
                         }

@@ -206,7 +206,7 @@ object ShareHelper {
             context.startActivity(
                 Intent.createChooser(intent, "Share Your Dev DNA Card").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
             )
-        } catch (_: Exception) {
+        } catch (_: Throwable) {
             shareText(context, "My OneGitVault Dev DNA", dna.shareText)
         } finally {
             bmp?.recycle()
@@ -217,8 +217,8 @@ object ShareHelper {
         var bmp: Bitmap? = null
         try {
             val matrix = QrCodeUtil.encode(deepLink)
-            val size = 760
-            bmp = Bitmap.createBitmap(size, size + 160, Bitmap.Config.ARGB_8888)
+            val size = 800
+            bmp = Bitmap.createBitmap(size, size + 200, Bitmap.Config.ARGB_8888)
             val canvas = Canvas(bmp)
             canvas.drawColor(Color.parseColor("#0D1117"))
 
@@ -241,17 +241,23 @@ object ShareHelper {
 
             val titlePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                 color = Color.WHITE
-                textSize = 36f
+                textSize = 38f
                 typeface = Typeface.DEFAULT_BOLD
                 textAlign = Paint.Align.CENTER
             }
-            canvas.drawText(roomName.take(28), size / 2f, size + 28f, titlePaint)
+            canvas.drawText(roomName.take(32), size / 2f, size + 36f, titlePaint)
             val subPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                 color = Color.parseColor("#38BDF8")
-                textSize = 24f
+                textSize = 26f
                 textAlign = Paint.Align.CENTER
             }
-            canvas.drawText("Scan QR in OneGitVault · Friends Co-Watch", size / 2f, size + 74f, subPaint)
+            canvas.drawText("Scan QR in OneGitVault · Friends Co-Watch", size / 2f, size + 88f, subPaint)
+            val codePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = Color.parseColor("#94A3B8")
+                textSize = 22f
+                textAlign = Paint.Align.CENTER
+            }
+            canvas.drawText("Code: $fallbackCode", size / 2f, size + 132f, codePaint)
 
             val outDir = File(context.cacheDir, "exports").apply { mkdirs() }
             val outFile = File(outDir, "onegitvault-room-qr.png")
@@ -266,7 +272,7 @@ object ShareHelper {
             context.startActivity(
                 Intent.createChooser(intent, "Share Watch Room QR").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
             )
-        } catch (_: Exception) {
+        } catch (_: Throwable) {
             shareText(context, "Join $roomName", "$deepLink\n$fallbackCode")
         } finally {
             bmp?.recycle()
@@ -402,7 +408,7 @@ object ShareHelper {
             context.startActivity(
                 Intent.createChooser(intent, "Share ${repo.name} Card").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
             )
-        } catch (_: Exception) {
+        } catch (_: Throwable) {
             shareText(context, repo.fullName, "${repo.fullName} — ${repo.htmlUrl}")
         } finally {
             bmp?.recycle()

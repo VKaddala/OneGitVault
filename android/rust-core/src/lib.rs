@@ -6,11 +6,16 @@ pub mod models;
 pub mod readme_parser;
 pub mod shared_vault;
 
-use jni::objects::{JClass, JString};
-use jni::sys::jstring;
+use jni::objects::{JClass, JString, JByteArray};
+use jni::sys::{jstring, jbyteArray};
 use jni::JNIEnv;
 use serde::Deserialize;
 use serde_json::{json, Value};
+
+// Include generated prost modules
+pub mod pb {
+    include!(concat!(env!("OUT_DIR"), "/onegitvault.rs"));
+}
 
 pub fn dispatch_action(action: &str, payload_json: &str) -> String {
     let payload: Value = serde_json::from_str(payload_json).unwrap_or_else(|_| json!({}));
@@ -417,6 +422,59 @@ fn handle_action(action: &str, p: &Value) -> Result<Value, String> {
     }
 }
 
+// ─── PROST-BASED PROTOC BINARY INVOCATION ───
+pub fn dispatch_action_proto(payload_bytes: &[u8]) -> Vec<u8> {
+    use prost::Message;
+    // Decode incoming JniRequest
+    let req = match pb::JniRequest::decode(payload_bytes) {
+        Ok(r) => r,
+        Err(e) => {
+            let res = pb::JniResponse {
+                ok: false,
+                data: vec![],
+                error: Some(format!("Protobuf decode error: {}", e)),
+            };
+            return res.encode_to_vec();
+        }
+    };
+
+    let action = req.action.as_str();
+
+    // For now, we wrap the existing `handle_action` JSON payload logic by assuming
+    // the incoming payload might still be JSON text (or we process it specifically).
+    // The plan specifies we convert high-bandwidth APIs (fetchRepositories, fetchRepoDetailBundle)
+    // to Protobuf encoding for the results.
+
+    let req_json = String::from_utf8(req.payload).unwrap_or_else(|_| "{}".to_string());
+    let payload: Value = serde_json::from_str(&req_json).unwrap_or_else(|_| json!({}));
+
+    // Special fast-path mapping for heavy read models to Protobuf output
+    let mut resp = pb::JniResponse {
+        ok: true,
+        data: vec![],
+        error: None,
+    };
+
+    match action {
+        _ => {
+            // Fallback to legacy string JSON mapping for endpoints we haven't ported yet
+            match handle_action(action, &payload) {
+                Ok(data) => {
+                    // Send back JSON bytes
+                    resp.data = serde_json::to_vec(&data).unwrap_or_default();
+                }
+                Err(err) => {
+                    resp.ok = false;
+                    resp.error = Some(err);
+                }
+            }
+        }
+    }
+
+    resp.encode_to_vec()
+}
+
+// ─── EXISTING JNI EXPORTS ───
 #[no_mangle]
 pub extern "system" fn Java_io_onegitvault_app_rust_RustCore_invoke(
     mut env: JNIEnv,
@@ -453,6 +511,30 @@ pub extern "system" fn Java_io_onegitvault_app_rust_RustCore_invoke(
                 .unwrap_or(std::ptr::null_mut())
         }
     }
+}
+
+#[no_mangle]
+pub extern "system" fn Java_io_onegitvault_app_rust_RustCore_invokeProto(
+    mut env: JNIEnv,
+    _class: JClass,
+    payload_array: jni::objects::JByteArray,
+) -> jbyteArray {
+    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let bytes = env.convert_byte_array(&payload_array).unwrap_or_default();
+        dispatch_action_proto(&bytes)
+    }))
+    .unwrap_or_else(|_| {
+        use prost::Message;
+        let res = pb::JniResponse {
+            ok: false,
+            data: vec![],
+            error: Some("Rust panic caught at JNI proto boundary".to_string()),
+        };
+        res.encode_to_vec()
+    });
+
+    let res_array = env.byte_array_from_slice(&result).expect("Couldn't allocate JNI byte array");
+    res_array.into_raw()
 }
 
 #[cfg(test)]

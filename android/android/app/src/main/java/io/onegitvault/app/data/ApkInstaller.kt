@@ -17,6 +17,7 @@ import android.provider.Settings
 import android.widget.Toast
 import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
+import kotlinx.coroutines.launch
 import java.io.File
 import java.io.FileInputStream
 import java.net.URL
@@ -232,7 +233,7 @@ object ApkInstaller {
 
                 val pending = goAsync()
                 val handler = android.os.Handler(android.os.Looper.getMainLooper())
-                Thread {
+                kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.IO).launch {
                     var c: Cursor? = null
                     try {
                         val query = DownloadManager.Query().setFilterById(downloadId)
@@ -257,7 +258,7 @@ object ApkInstaller {
                                                 Toast.LENGTH_LONG,
                                             ).show()
                                         }
-                                        return@Thread
+                                        return@launch
                                     }
                                 }
                                 val archiveInfo = inspectApkArchive(receiverCtx, file)
@@ -274,11 +275,13 @@ object ApkInstaller {
                                 }
                             }
                         }
+                    } catch (e: Exception) {
+                        e.printStackTrace()
                     } finally {
                         c?.close()
                         pending.finish()
                     }
-                }.start()
+                }
             }
         }
 

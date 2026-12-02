@@ -416,6 +416,7 @@ private fun OneGitVaultRoot(
                         onToggleBookmark = viewModel::toggleBookmark,
                         onToggleStar = viewModel::toggleStar,
                         onCoWatch = viewModel::openCoWatchPicker,
+                        onSmartShuffle = viewModel::smartShuffleSpotlight,
                     )
 
                     MainTab.AI_LAB -> AiLabScreen(

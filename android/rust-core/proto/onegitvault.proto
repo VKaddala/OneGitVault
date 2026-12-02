@@ -1,0 +1,105 @@
+syntax = "proto3";
+
+package onegitvault;
+
+option java_package = "io.onegitvault.app.data";
+option java_multiple_files = true;
+
+// Basic Models
+message RepoOwner {
+    string login = 1;
+    string avatar_url = 2;
+    string html_url = 3;
+}
+
+message RepoLicense {
+    string key = 1;
+    string name = 2;
+    string spdx_id = 3;
+}
+
+message ReleaseAsset {
+    int64 id = 1;
+    string name = 2;
+    int64 size = 3;
+    int64 download_count = 4;
+    string browser_download_url = 5;
+    string content_type = 6;
+    bool is_apk = 7;
+    optional string release_tag = 8;
+    optional string release_name = 9;
+    optional string release_url = 10;
+    optional string published_at = 11;
+    optional string digest = 12;
+}
+
+message LatestRelease {
+    string tag_name = 1;
+    string name = 2;
+    string published_at = 3;
+    optional string html_url = 4;
+    optional string body = 5;
+    repeated ReleaseAsset assets = 6;
+}
+
+message Repository {
+    int64 id = 1;
+    string name = 2;
+    string full_name = 3;
+    optional string description = 4;
+    string html_url = 5;
+    int64 stargazers_count = 6;
+    int64 forks_count = 7;
+    int64 open_issues_count = 8;
+    int64 watchers_count = 9;
+    optional string language = 10;
+    repeated string topics = 11;
+    string updated_at = 12;
+    string created_at = 13;
+    string pushed_at = 14;
+    string clone_url = 15;
+    string default_branch = 16;
+    RepoOwner owner = 17;
+    RepoLicense license = 18;
+    bool has_apks = 19;
+    optional int32 apk_count = 20;
+    LatestRelease latest_release = 21;
+}
+
+// Responses
+message FetchRepositoriesResult {
+    repeated Repository repositories = 1;
+    int64 total_count = 2;
+    bool has_more = 3;
+    int32 page = 4;
+    bool from_cache = 5;
+    bool is_rate_limit = 6;
+}
+
+message ReadmeSummary {
+    string headline = 1;
+    repeated string highlights = 2;
+    optional string hero_media_url = 3;
+}
+
+message RepoDetailBundle {
+    Repository repo = 1;
+    string readme_markdown = 2;
+    ReadmeSummary summary = 3;
+    repeated LatestRelease releases = 4;
+    repeated ReleaseAsset apk_assets = 5;
+    bool viewer_has_starred = 6;
+    bool viewer_is_watching = 7;
+}
+
+// Request and Response wrapper for JNI
+message JniRequest {
+    string action = 1;
+    bytes payload = 2; // Can be JSON or a serialized proto depending on the action
+}
+
+message JniResponse {
+    bool ok = 1;
+    bytes data = 2;
+    optional string error = 3;
+}

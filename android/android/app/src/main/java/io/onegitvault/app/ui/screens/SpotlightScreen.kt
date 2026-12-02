@@ -80,16 +80,19 @@ fun SpotlightScreen(
     val scope = rememberCoroutineScope()
     var zoomImageUrl by remember { mutableStateOf<String?>(null) }
     var actionsExpanded by remember { mutableStateOf(false) }
+    var lastSettledPage by remember(repos.firstOrNull()?.id) { mutableStateOf(-1) }
 
     // Fire ONLY when tab is visible and paging settles -> 120fps swipes with zero mid-drag stutters
     LaunchedEffect(isActiveTab, pagerState, repos.size) {
         if (!isActiveTab) return@LaunchedEffect
         snapshotFlow { pagerState.settledPage }
-            .distinctUntilChanged()
             .collect { settled ->
                 actionsExpanded = false
-                if (repos.isNotEmpty() && settled in repos.indices) {
-                    onPageSettled(settled)
+                if (settled != lastSettledPage) {
+                    lastSettledPage = settled
+                    if (repos.isNotEmpty() && settled in repos.indices) {
+                        onPageSettled(settled)
+                    }
                 }
             }
     }

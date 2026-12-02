@@ -240,7 +240,8 @@ object ApkInstaller {
                         c = dm.query(query)
                         if (c != null && c.moveToFirst()) {
                             val statusIdx = c.getColumnIndex(DownloadManager.COLUMN_STATUS)
-                            if (statusIdx >= 0 && c.getInt(statusIdx) == DownloadManager.STATUS_SUCCESSFUL) {
+                            val status = if (statusIdx >= 0) c.getInt(statusIdx) else -1
+                            if (status == DownloadManager.STATUS_SUCCESSFUL) {
                                 val localUriIdx = c.getColumnIndex(DownloadManager.COLUMN_LOCAL_URI)
                                 val uriStr = if (localUriIdx >= 0) c.getString(localUriIdx) else null
                                 val file = uriStr?.let { Uri.parse(it).path?.let(::File) }
@@ -273,6 +274,12 @@ object ApkInstaller {
                                         promptInstallApk(receiverCtx, file)
                                     }
                                 }
+                            } else if (status == DownloadManager.STATUS_FAILED) {
+                                val reasonIdx = c.getColumnIndex(DownloadManager.COLUMN_REASON)
+                                val reason = if (reasonIdx >= 0) c.getInt(reasonIdx) else -1
+                                handler.post {
+                                    Toast.makeText(receiverCtx, "Download failed (error $reason)", Toast.LENGTH_SHORT).show()
+                                }
                             }
                         }
                     } catch (e: Exception) {
@@ -286,16 +293,12 @@ object ApkInstaller {
         }
 
         val filter = IntentFilter(DownloadManager.ACTION_DOWNLOAD_COMPLETE)
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            appCtx.registerReceiver(receiver, filter, Context.RECEIVER_EXPORTED)
-        } else {
-            ContextCompat.registerReceiver(
-                appCtx,
-                receiver,
-                filter,
-                ContextCompat.RECEIVER_NOT_EXPORTED,
-            )
-        }
+        ContextCompat.registerReceiver(
+            appCtx,
+            receiver,
+            filter,
+            ContextCompat.RECEIVER_EXPORTED,
+        )
         return true
     }
 

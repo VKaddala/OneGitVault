@@ -10,11 +10,20 @@
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/Android-Native_Compose-3DDC84?style=for-the-badge&logo=android&logoColor=white" alt="Android Native Compose" />
+  <a href="SETUP_ANDROID.md"><img src="https://img.shields.io/badge/Android-Native_Compose-3DDC84?style=for-the-badge&logo=android&logoColor=white" alt="Android Native Compose" /></a>
   <img src="https://img.shields.io/badge/Rust-Native_Core-000000?style=for-the-badge&logo=rust&logoColor=white" alt="Rust Native Core" />
-  <a href="https://github.com/VKaddala/OneGitVault"><img src="https://img.shields.io/badge/Version-v2.0.2-blue?style=for-the-badge" alt="Version 2.0.2" /></a>
+  <a href="https://github.com/VKaddala/OneGitVault"><img src="https://img.shields.io/badge/Windows-v2.3.0-0078D6?style=for-the-badge&logo=windows&logoColor=white" alt="Windows v2.3.0" /></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-PolyForm--Noncommercial-blue?style=for-the-badge" alt="License" /></a>
 </p>
+
+---
+
+### 📥 Downloads & Releases
+
+| Platform | Latest Version | Package | Download Link |
+| :--- | :--- | :--- | :--- |
+| **Android Mobile** | **v2.0.2** 🚀 *(Native Core Update)* | `OneGitVault-Android-2.0.2.apk` | [**Download Android APK**](https://github.com/VKaddala/OneGitVault/releases/latest) |
+| **Windows Desktop** | **v2.3.0** | `OneGitVault-Setup-2.3.0.exe` (~98 MB) | [**Download Windows Installer**](https://github.com/VKaddala/OneGitVault/releases/tag/v2.3.0) |
 
 ---
 
@@ -28,11 +37,11 @@
 
 But OneGitVault goes beyond discovery. It includes an **AI Lab** for Model Context Protocol (MCP) and Synthetic Data generation, a **Direct APK Installer** for open-source Android apps, and **Shared Rooms** for collaborative peer-to-peer repository discovery. 
 
-All powered by a blazing-fast **Native Android (Jetpack Compose)** UI and an ultra-performant **Native Rust Core** via JNI & Protobuf.
+All powered by a blazing-fast **Native Android (Jetpack Compose)** UI and an ultra-performant **Native Rust Core** via JNI & Protobuf on mobile, paired with a heavy-duty **Electron** observatory for Windows.
 
 ---
 
-## 🚀 Core Features (v2.0.2)
+## 📱 OneGitVault for Android — Native Core (v2.0.2)
 
 ### 🎬 1. Spotlight Feed — "Reels for Developers"
 - **Infinite Vertical Discovery**: Effortlessly swipe through trending repositories like an Instagram or TikTok reel, optimized for 120Hz high-refresh mobile screens.
@@ -69,32 +78,108 @@ All powered by a blazing-fast **Native Android (Jetpack Compose)** UI and an ult
 
 ---
 
-## 🏗️ Architecture & Technology Stack
+## 💻 OneGitVault for Windows — Standalone Desktop Observatory (v2.3.0)
 
-OneGitVault v2 has been completely re-architected from the ground up as a **100% Native Application**.
+For desktop workstations, OneGitVault delivers an ultra-fast, native command center engineered with **Electron**, **React**, **TypeScript**, and **Tailwind CSS** that eliminates dozens of open browser tabs.
 
-### 📱 Android Frontend
-- **Language**: Kotlin 2.0+
-- **UI Toolkit**: Jetpack Compose (Material 3) with dynamic coloring, edge-to-edge rendering, and custom snap-scroll Pager layouts.
-- **Concurrency**: Kotlin Coroutines & Flow (`StateFlow` / `SharedFlow`).
-- **Image Loading**: Coil (with SVG and GIF decoders).
+### 🚀 1. Real-Time Repository Streaming & Live Telemetry
+- **Infinite Auto-Streaming**: Search and stream through hundreds of millions of open-source projects across GitHub with zero pagination friction or lag.
+- **Instant `git clone` Copy**: Single-click clone URL copy with animated visual checkmark feedback.
+- **Live Metadata Telemetry**: Color-coded language dots, official SPDX license tags, real-time calendar update timestamps, and compact Star/Fork telemetry.
 
-### 🦀 Rust Native Core (JNI)
-- **Language**: Rust (Edition 2021)
-- **Bridge**: `jni` crate with a robust `std::panic::catch_unwind` safety boundary.
-- **Serialization**: Migrated from JSON overhead to **Protobuf (`prost`)** payloads for high-bandwidth API bridging (zero-copy byte arrays).
-- **Networking**: `ureq` (TLS-enabled) for synchronous, lightweight HTTP requests to the GitHub API.
-- **Features**: SemVer parsing, Markdown parsing, concurrent GitHub API scatter-gather routines, and OAuth Device Flow polling.
+### 🔥 2. In-App GitHub Trending Explorer
+- **Native In-App Modal**: Explore GitHub's trending open-source projects without leaving the desktop workspace.
+- **State-Preserving Back Navigation**: Click any trending repository to preview its live documentation and release assets. Press `Esc` to return to your exact trending list, preserving your scroll position and language filters.
+
+### 🔍 3. Global Command Palette (`Ctrl+K` / `Cmd+K`) Search Flyout
+- **Instant Hotkey Access**: Press `Ctrl+K` / `Cmd+K` anywhere to reveal a floating, frosted search flyout with instant `Esc` dismissal.
+- **Topic & Entity Search**: Search across keywords, curated topics, `owner/repo` identifiers, and `@user` developer handles.
+
+### 📑 4. Markdown Documentation & README Inspector
+- **GitHub Flavored Markdown (GFM) Engine**: Renders complete project documentation with code syntax highlighting, responsive tables, callout blocks, and directory trees.
+- **DOMPurify Security Sanitization**: Every README is strictly sanitized through DOMPurify to neutralize script injection and malicious payloads in external repositories.
+
+### 📦 5. Official Release Binaries Downloader
+- **Direct Asset Inspection**: Dedicated inspector tab to browse official GitHub release tags, version notes, and attached artifacts.
+- **One-Click Downloads**: Download executable binaries and release archives (`.exe`, `.zip`, `.tar.gz`, `.apk`) directly to your machine.
 
 ---
 
-## 🔑 GitHub Authentication
+## 🏗️ Architecture & Technology Stack
+
+OneGitVault is engineered as a unified dual-platform ecosystem: an ultra-responsive native **Android Mobile Companion** paired with a heavy-duty **Windows Desktop Workstation Observatory**.
+
+```text
+OneGitVault/
+├── android/                 # Android Native Companion 
+│   ├── android/app/src/     # Native Android App (Jetpack Compose, Kotlin 2.0+)
+│   │   ├── java/.../app/    # Activities, ViewModels, UI Screens, Background Workers
+│   │   └── res/layout/      # AppWidgetProvider RemoteViews Layouts
+│   └── rust-core/           # Rust Native Engine (JNI, Protobuf)
+│       ├── src/             # GitHub API, AI Lab MCP generation, Markdown Parsing, Security
+│       └── proto/           # Protobuf definitions for Android <-> Rust JNI bridge
+├── electron/                # Desktop Shell (IPC, Window Lifecycle, Silent Updater)
+│   ├── main.js              # Main Process: Window lifecycle, native menu, shell IPC
+│   └── preload.js           # Preload Bridge: Context-isolated electronAPI bridge
+├── src/                     # Desktop React + Tailwind Architecture
+│   ├── components/          # TitleBar, CategoryNav, FilterBar, ProjectCard, Modals
+│   ├── hooks/               # useRepositories, useBookmarks, useGitHubStars
+│   └── services/            # githubApi, rateLimit, gistSync, updateService
+└── SETUP_ANDROID.md         # Comprehensive Android Build & Run Guide
+```
+
+### 📱 Android Mobile Tech Stack (Mobile Companion)
+- **Frontend Architecture**: **Jetpack Compose** (Material 3) with **Kotlin 2.0+**
+- **Concurrency & State**: Kotlin Coroutines & Flow (`StateFlow` / `SharedFlow`)
+- **Native Rust Core (JNI)**: **Rust (Edition 2021)** engine powering backend APIs, GitHub crawling, Markdown translation, and AI Lab tasks.
+- **JNI Communication**: Migrated to **Protobuf (`prost`)** for zero-copy byte array serialization, drastically reducing JNI overhead.
+- **Android Native Services**: `AppWidgetProvider` for home screen widgets and `WorkManager` for background Release Radar scanning.
+- **Visual Card Export Engine**: Canvas/Bitmap-based rendering engine for generating pure OLED social cards.
+
+### 🖥️ Desktop Application Tech Stack (Windows)
+- **Runtime & Desktop Shell**: **Electron 31** (Node.js 20 LTS + Chromium)
+- **Frontend Architecture**: **React 18** with **TypeScript 5**
+- **Styling & Design System**: **Tailwind CSS 3** with custom GitHub Dark / Light high-contrast tokens
+- **Build System & Bundler**: **Vite 5** (Lightning-fast HMR and tree-shaken production bundles)
+- **Packaging & Distribution**: **electron-builder** with **Inno Setup 6** (Generates production `.exe` installer with `/VERYSILENT` automated background upgrade support).
+
+---
+
+## 🚀 Quick Setup & Installation
+
+### Option 1: Android Native APK (Recommended for Mobile)
+1. Download **`OneGitVault-Android-2.0.2.apk`** from [GitHub Releases](https://github.com/VKaddala/OneGitVault/releases/latest).
+2. Install the `.apk` on any device running **Android 8.0 or higher**.
+3. Add the **Trending Repo** or **Vault Release Tracker** widget to your home screen!
+
+### Option 2: Windows Installer (Recommended for Desktop)
+1. Download **`OneGitVault-Setup-2.3.0.exe`** from [GitHub Releases](https://github.com/VKaddala/OneGitVault/releases/tag/v2.3.0).
+2. Run the setup wizard to install with automatic desktop shortcuts.
+
+### Option 3: Run from Source (Development)
+```bash
+# Clone the repository
+git clone https://github.com/VKaddala/OneGitVault.git
+cd OneGitVault
+
+# Install Desktop Dependencies & Run
+npm install
+npm start
+
+# Build & Run Android Companion
+# Open the /android/android project in Android Studio (Ladybug or higher)
+# Ensure NDK & Rust are installed for JNI compilation.
+```
+
+---
+
+## 🔑 GitHub Personal Access Token (Optional)
 
 OneGitVault functions out-of-the-box with unauthenticated public API access (60 requests/hr). To unlock **5,000 requests/hour**, direct **Starring**, and **Cloud Gist Sync**:
 
-1. Log in securely via the **GitHub OAuth Device Flow** directly inside the app.
-2. Alternatively, generate a [GitHub Personal Access Token (Classic)](https://github.com/settings/tokens/new?description=OneGitVault&scopes=public_repo,gist) with `public_repo` and `gist` scopes and paste it into the Auth modal.
-3. Your token is stored securely in encrypted local storage and communicated strictly with official `api.github.com` endpoints.
+1. Generate a [GitHub Personal Access Token (Classic)](https://github.com/settings/tokens/new?description=OneGitVault&scopes=public_repo,gist) with `public_repo` and `gist` scopes.
+2. In OneGitVault, tap the **Key / Token** icon in the header or drawer.
+3. Paste your token and save. Your token is stored securely in encrypted local storage and communicated strictly with official `api.github.com` endpoints.
 
 ---
 

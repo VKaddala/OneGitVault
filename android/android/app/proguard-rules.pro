@@ -1,12 +1,10 @@
-# Add project specific ProGuard rules here.
--keepattributes *Annotation*,JavascriptInterface,Signature
--keepclassmembers class io.onegitvault.app.MainActivity$* {
-    @android.webkit.JavascriptInterface <methods>;
+-keep class io.onegitvault.app.rust.** { *; }
+-keepclassmembers class io.onegitvault.app.rust.RustCore {
+    native <methods>;
 }
--keepclassmembers class io.onegitvault.app.MainActivity {
-    public *;
-    @android.webkit.JavascriptInterface <methods>;
-}
--keep class com.getcapacitor.** { *; }
--keep class com.capacitorjs.** { *; }
--dontwarn android.webkit.**
+-keepattributes *Annotation*,Signature,InnerClasses,EnclosingMethod
+-keepclassmembers class io.onegitvault.app.data.** { *; }
+-keep class com.caverock.androidsvg.** { *; }
+-keep class coil.decode.** { *; }
+-dontwarn com.caverock.androidsvg.**
+-dontwarn kotlinx.serialization.**

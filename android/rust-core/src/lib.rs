@@ -1,0 +1,709 @@
+pub mod ai_lab;
+pub mod curated;
+pub mod github_client;
+pub mod habit;
+pub mod models;
+pub mod readme_parser;
+pub mod shared_vault;
+
+use jni::objects::{JClass, JString};
+use jni::sys::jstring;
+use jni::JNIEnv;
+use serde::Deserialize;
+use serde_json::{json, Value};
+
+pub fn dispatch_action(action: &str, payload_json: &str) -> String {
+    let payload: Value = serde_json::from_str(payload_json).unwrap_or_else(|_| json!({}));
+    match handle_action(action.trim(), &payload) {
+        Ok(data) => serde_json::to_string(&json!({ "ok": true, "data": data }))
+            .unwrap_or_else(|e| format!(r#"{{"ok":false,"error":"serialize failed: {e}"}}"#)),
+        Err(err) => serde_json::to_string(&json!({ "ok": false, "error": err }))
+            .unwrap_or_else(|_| r#"{"ok":false,"error":"unknown error"}"#.to_string()),
+    }
+}
+
+fn str_field(v: &Value, key: &str, default: &str) -> String {
+    v.get(key)
+        .and_then(|x| x.as_str())
+        .unwrap_or(default)
+        .to_string()
+}
+
+fn u64_field(v: &Value, key: &str, default: u64) -> u64 {
+    v.get(key).and_then(|x| x.as_u64()).unwrap_or(default)
+}
+
+fn bool_field(v: &Value, key: &str, default: bool) -> bool {
+    v.get(key).and_then(|x| x.as_bool()).unwrap_or(default)
+}
+
+fn handle_action(action: &str, p: &Value) -> Result<Value, String> {
+    match action {
+        "ping" => Ok(json!({
+            "engine": "onegitvault_core",
+            "version": env!("CARGO_PKG_VERSION"),
+            "curated_apks": curated::curated_android_apks().len(),
+            "curated_mcp": curated::curated_mcp_repos().len(),
+            "curated_eval": curated::curated_eval_repos().len(),
+            "curated_global": curated::curated_global_repos().len(),
+        })),
+
+        "get_meta" => Ok(json!({
+            "apk_categories": curated::apk_categories(),
+            "explore_categories": curated::explore_categories(),
+            "spotlight_keywords": curated::spotlight_keywords(),
+            "mcp_blueprints": ai_lab::mcp_blueprints(),
+            "edge_case_vectors": ai_lab::edge_case_vectors(),
+            "app_domains": ai_lab::app_domains(),
+        })),
+
+        "get_curated_snapshot" => {
+            let scope = str_field(p, "scope", "apks");
+            let repos = match scope.as_str() {
+                "global" => curated::curated_global_repos(),
+                "mcp" => curated::curated_mcp_repos(),
+                "eval" => curated::curated_eval_repos(),
+                _ => curated::curated_android_apks(),
+            };
+            Ok(json!({ "repositories": repos }))
+        }
+
+        "is_mcp_repo" => {
+            let repo: models::Repository = serde_json::from_value(p.clone())
+                .map_err(|e| format!("Invalid repo payload: {e}"))?;
+            Ok(json!({ "is_mcp": curated::is_mcp_repository(&repo) }))
+        }
+
+        "parse_readme_summary" => {
+            #[derive(Deserialize)]
+            struct Req {
+                markdown: String,
+                repo: models::Repository,
+            }
+            let req: Req = serde_json::from_value(p.clone())
+                .map_err(|e| format!("Invalid summary payload: {e}"))?;
+            Ok(serde_json::to_value(readme_parser::parse_readme_summary(
+                &req.markdown,
+                &req.repo,
+            ))
+            .map_err(|e| e.to_string())?)
+        }
+
+        "generate_mcp_artifact" => {
+            let art = ai_lab::generate_mcp_artifact(
+                &str_field(p, "domain_id", "database"),
+                &str_field(p, "stack", "fastmcp"),
+                &str_field(p, "server_name", ""),
+                &str_field(p, "transport", "stdio"),
+                &str_field(p, "target_hint", ""),
+            );
+            serde_json::to_value(art).map_err(|e| e.to_string())
+        }
+
+        "generate_synthetic_suite" => {
+            let domain = str_field(p, "domain", "rag");
+            let vectors: Vec<String> = p
+                .get("vectors")
+                .cloned()
+                .and_then(|v| serde_json::from_value(v).ok())
+                .unwrap_or_default();
+            let count = u64_field(p, "count", 1000) as u32;
+            let seed = u64_field(p, "seed", 42) as u32;
+            let ctx = p.get("custom_system_context").and_then(|v| v.as_str());
+            let bundle = ai_lab::generate_synthetic_test_suite(&domain, &vectors, count, seed, ctx);
+            serde_json::to_value(bundle).map_err(|e| e.to_string())
+        }
+
+        "export_synthetic_suite" => {
+            let format = str_field(p, "format", "jsonl");
+            let domain_label = str_field(p, "domain_label", "RAG Bot");
+            let cases: Vec<ai_lab::SyntheticTestCase> = p
+                .get("cases")
+                .cloned()
+                .and_then(|v| serde_json::from_value(v).ok())
+                .unwrap_or_default();
+            let content = match format.as_str() {
+                "csv" => ai_lab::export_suite_csv(&cases),
+                "promptfoo" => ai_lab::export_promptfoo_yaml(&cases, &domain_label),
+                _ => ai_lab::export_suite_jsonl(&cases),
+            };
+            Ok(json!({ "content": content }))
+        }
+
+        "run_endpoint_stress_test" => {
+            let endpoint = str_field(p, "endpoint_url", "");
+            let api_key = str_field(p, "api_key", "");
+            let model = str_field(p, "model", "gpt-4o-mini");
+            let cases: Vec<ai_lab::SyntheticTestCase> = p
+                .get("cases")
+                .cloned()
+                .and_then(|v| serde_json::from_value(v).ok())
+                .unwrap_or_default();
+            let results =
+                ai_lab::run_endpoint_stress_test(&endpoint, &api_key, &model, &cases)?;
+            Ok(json!({ "results": results }))
+        }
+
+        "daily_habit_record" => {
+            let state: habit::DailyHabitState = p
+                .get("state")
+                .cloned()
+                .and_then(|v| serde_json::from_value(v).ok())
+                .unwrap_or_default();
+            let full_name = str_field(p, "repo_full_name", "");
+            let lang = p.get("language").and_then(|v| v.as_str());
+            let kind = str_field(p, "kind", "view");
+            let today = str_field(p, "today_date", "");
+            let yesterday = str_field(p, "yesterday_date", "");
+            let res = habit::record_engagement(state, &full_name, lang, &kind, &today, &yesterday);
+            serde_json::to_value(res).map_err(|e| e.to_string())
+        }
+
+        "daily_habit_snapshot" => {
+            let mut state: habit::DailyHabitState = p
+                .get("state")
+                .cloned()
+                .and_then(|v| serde_json::from_value(v).ok())
+                .unwrap_or_default();
+            let today = str_field(p, "today_date", "");
+            let yesterday = str_field(p, "yesterday_date", "");
+            if !today.is_empty() {
+                habit::rollover_if_needed(&mut state, &today, &yesterday);
+            }
+            let snap = habit::build_snapshot(&state);
+            Ok(json!({ "state": state, "snapshot": snap }))
+        }
+
+        "github_fetch_repos" => {
+            let res = github_client::fetch_repositories(
+                &str_field(p, "category_id", "android-apks"),
+                &str_field(p, "search_query", ""),
+                &str_field(p, "sort", "stars"),
+                &str_field(p, "period", "today"),
+                &str_field(p, "language", ""),
+                u64_field(p, "page", 1) as u32,
+                u64_field(p, "per_page", 75) as u32,
+                bool_field(p, "is_apk_tab", true),
+                u64_field(p, "min_stars", 0),
+                bool_field(p, "ignore_filters", false),
+                bool_field(p, "force_refresh", false),
+                &str_field(p, "token", ""),
+            );
+            serde_json::to_value(res).map_err(|e| e.to_string())
+        }
+
+        "github_fetch_trending" => {
+            let res = github_client::fetch_trending_repositories(
+                &str_field(p, "scope", "apk"),
+                &str_field(p, "period", "daily"),
+                &str_field(p, "language", ""),
+                bool_field(p, "force_refresh", false),
+                &str_field(p, "token", ""),
+            );
+            serde_json::to_value(res).map_err(|e| e.to_string())
+        }
+
+        "github_fetch_ai_lab" => {
+            let res = github_client::fetch_ai_lab_repositories(
+                &str_field(p, "kind", "mcp"),
+                &str_field(p, "filter", "all"),
+                &str_field(p, "search_query", ""),
+                &str_field(p, "sort", "stars"),
+                u64_field(p, "page", 1) as u32,
+                u64_field(p, "per_page", 60) as u32,
+                bool_field(p, "force_refresh", false),
+                &str_field(p, "token", ""),
+            );
+            serde_json::to_value(res).map_err(|e| e.to_string())
+        }
+
+        "github_fetch_repo_bundle" => {
+            let repo_opt: Option<models::Repository> = p
+                .get("repo")
+                .cloned()
+                .and_then(|v| serde_json::from_value(v).ok());
+            let full_name = str_field(p, "full_name", "");
+            let token = str_field(p, "token", "");
+            let bundle = github_client::fetch_repo_detail_bundle(repo_opt, &full_name, &token)?;
+            serde_json::to_value(bundle).map_err(|e| e.to_string())
+        }
+
+        "github_fast_readme_summary" => {
+            let repo_obj: models::Repository = p
+                .get("repo")
+                .cloned()
+                .and_then(|v| serde_json::from_value(v).ok())
+                .unwrap_or_default();
+            let token = str_field(p, "token", "");
+            let summary = github_client::fetch_readme_summary_fast(&repo_obj, &token);
+            serde_json::to_value(summary).map_err(|e| e.to_string())
+        }
+
+        "translate_markdown" => {
+            let md = str_field(p, "markdown", "");
+            let (translated, did_translate) = github_client::translate_markdown_to_english(&md);
+            Ok(json!({ "translated": translated, "did_translate": did_translate }))
+        }
+
+        "github_fetch_repo_by_slug" => {
+            let repo = github_client::fetch_repo_by_full_name(
+                &str_field(p, "full_name", ""),
+                &str_field(p, "token", ""),
+            )?;
+            serde_json::to_value(repo).map_err(|e| e.to_string())
+        }
+
+        "github_check_user" => {
+            let token = str_field(p, "token", "");
+            let user = github_client::fetch_authenticated_user(&token);
+            let rate = github_client::fetch_rate_limits(&token);
+            Ok(json!({ "user": user, "rate_limit": rate }))
+        }
+
+        "github_toggle_star" => {
+            let ok = github_client::toggle_repo_star(
+                &str_field(p, "full_name", ""),
+                bool_field(p, "star", true),
+                &str_field(p, "token", ""),
+            )?;
+            Ok(json!({ "success": ok }))
+        }
+
+        "github_toggle_watch" => {
+            let ok = github_client::toggle_repo_watch(
+                &str_field(p, "full_name", ""),
+                bool_field(p, "watch", true),
+                &str_field(p, "token", ""),
+            )?;
+            Ok(json!({ "success": ok }))
+        }
+
+        "github_fetch_starred" => {
+            let repos = github_client::fetch_user_starred_repos(&str_field(p, "token", ""))?;
+            Ok(json!({ "repositories": repos }))
+        }
+
+        "github_fetch_watched" => {
+            let repos = github_client::fetch_user_watched_repos(&str_field(p, "token", ""))?;
+            Ok(json!({ "repositories": repos }))
+        }
+
+        "github_oauth_device_start" => {
+            let session =
+                github_client::oauth_device_start(&str_field(p, "client_id", ""))?;
+            serde_json::to_value(session).map_err(|e| e.to_string())
+        }
+
+        "github_oauth_device_poll" => {
+            let res = github_client::oauth_device_poll(
+                &str_field(p, "client_id", ""),
+                &str_field(p, "device_code", ""),
+                u64_field(p, "interval", 5),
+            )?;
+            serde_json::to_value(res).map_err(|e| e.to_string())
+        }
+
+        "github_personal_gist_pull" => {
+            let res = github_client::pull_personal_bookmarks_gist(&str_field(p, "token", ""))?;
+            Ok(json!({ "found": res }))
+        }
+
+        "github_personal_gist_push" => {
+            let token = str_field(p, "token", "");
+            let gid = p.get("gist_id").and_then(|v| v.as_str());
+            let payload = p.get("payload").cloned().unwrap_or_else(|| json!({}));
+            let saved_id =
+                github_client::push_personal_bookmarks_gist(&token, gid, &payload)?;
+            Ok(json!({ "gist_id": saved_id }))
+        }
+
+        "github_publish_public_gist" => {
+            let (gid, url) = github_client::publish_public_gist(
+                &str_field(p, "token", ""),
+                &str_field(p, "filename", "awesome-stack.md"),
+                &str_field(p, "description", "Curated with OneGitVault"),
+                &str_field(p, "content", ""),
+            )?;
+            Ok(json!({ "gist_id": gid, "html_url": url }))
+        }
+
+        "github_find_app_repo" => {
+            let found = github_client::find_repo_for_installed_app(
+                &str_field(p, "package_name", ""),
+                &str_field(p, "app_label", ""),
+                p.get("known_slug").and_then(|v| v.as_str()),
+                &str_field(p, "token", ""),
+            );
+            Ok(json!({ "repo": found }))
+        }
+
+        "shared_room_parse_code" => {
+            let code = str_field(p, "input", "");
+            Ok(json!({ "gist_id": shared_vault::parse_shared_room_code(&code) }))
+        }
+
+        "shared_room_merge" => {
+            let room: shared_vault::SharedVaultRoom = p
+                .get("room")
+                .cloned()
+                .and_then(|v| serde_json::from_value(v).ok())
+                .unwrap_or_default();
+            Ok(json!({ "merged": shared_vault::merge_shared_room_items(&room) }))
+        }
+
+        "shared_room_push" => {
+            let room: shared_vault::SharedVaultRoom = serde_json::from_value(
+                p.get("room").cloned().unwrap_or_else(|| json!({})),
+            )
+            .map_err(|e| format!("Invalid room: {e}"))?;
+            let res = shared_vault::push_my_room_half(
+                room,
+                &str_field(p, "token", ""),
+                &str_field(p, "now_iso", "2026-12-01T00:00:00Z"),
+            );
+            serde_json::to_value(res).map_err(|e| e.to_string())
+        }
+
+        "shared_room_sync" => {
+            let room: shared_vault::SharedVaultRoom = serde_json::from_value(
+                p.get("room").cloned().unwrap_or_else(|| json!({})),
+            )
+            .map_err(|e| format!("Invalid room: {e}"))?;
+            let res = shared_vault::sync_shared_room(
+                room,
+                &str_field(p, "token", ""),
+                &str_field(p, "now_iso", "2026-12-01T00:00:00Z"),
+            );
+            serde_json::to_value(res).map_err(|e| e.to_string())
+        }
+
+        "shared_room_join" => {
+            let res = shared_vault::join_friend_room(
+                &str_field(p, "code", ""),
+                &str_field(p, "token", ""),
+                &str_field(p, "now_iso", "2026-12-01T00:00:00Z"),
+            );
+            serde_json::to_value(res).map_err(|e| e.to_string())
+        }
+
+        "shared_room_discover" => {
+            let rooms = shared_vault::discover_shared_rooms(
+                &str_field(p, "token", ""),
+                &str_field(p, "now_iso", "2026-12-01T00:00:00Z"),
+            )?;
+            Ok(json!({ "rooms": rooms }))
+        }
+
+        "check_app_update" => {
+            let info = github_client::check_app_update(
+                &str_field(p, "current_version", "2.0.2"),
+                &str_field(p, "token", ""),
+            )?;
+            serde_json::to_value(info).map_err(|e| e.to_string())
+        }
+
+        "check_vault_latest_releases" => {
+            let names: Vec<String> = p
+                .get("full_names")
+                .cloned()
+                .and_then(|v| serde_json::from_value(v).ok())
+                .unwrap_or_default();
+            let list =
+                github_client::check_vault_latest_releases(&names, &str_field(p, "token", ""));
+            Ok(json!({ "releases": list }))
+        }
+
+        other => Err(format!("Unknown RustCore action: {other}")),
+    }
+}
+
+#[no_mangle]
+pub extern "system" fn Java_io_onegitvault_app_rust_RustCore_invoke(
+    mut env: JNIEnv,
+    _class: JClass,
+    action: JString,
+    payload: JString,
+) -> jstring {
+    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let act: String = env
+            .get_string(&action)
+            .map(|s| s.into())
+            .unwrap_or_default();
+        let pay: String = env
+            .get_string(&payload)
+            .map(|s| s.into())
+            .unwrap_or_else(|_| "{}".to_string());
+        dispatch_action(&act, &pay)
+    }))
+    .unwrap_or_else(|_| r#"{"ok":false,"error":"Rust panic caught at JNI boundary"}"#.to_string());
+
+    let safe_result = if result.contains('\0') {
+        result.replace('\0', "")
+    } else {
+        result
+    };
+    match env.new_string(safe_result) {
+        Ok(s) => s.into_raw(),
+        Err(_) => {
+            if env.exception_check().unwrap_or(false) {
+                let _ = env.exception_clear();
+            }
+            env.new_string(r#"{"ok":false,"error":"JNI string allocation failed"}"#)
+                .map(|s| s.into_raw())
+                .unwrap_or(std::ptr::null_mut())
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::models::Repository;
+
+    #[test]
+    fn curated_datasets_and_mcp_separation_work() {
+        let apks = curated::curated_android_apks();
+        let mcps = curated::curated_mcp_repos();
+        let evals = curated::curated_eval_repos();
+        let globals = curated::curated_global_repos();
+
+        assert_eq!(apks.len(), 8);
+        assert_eq!(mcps.len(), 16);
+        assert_eq!(evals.len(), 15);
+        assert!(apks.iter().all(|r| r.has_apks && !curated::is_mcp_repository(r)));
+        assert!(mcps.iter().all(curated::is_mcp_repository));
+        assert!(globals.iter().all(|r| !curated::is_mcp_repository(r)));
+    }
+
+    #[test]
+    fn mcp_artifact_generator_formats_python_ts_and_json() {
+        let py = ai_lab::generate_mcp_artifact("hardware", "fastmcp", "Pi Sensor!", "stdio", "/dev/ttyACM0");
+        assert_eq!(py.filename, "pi_sensor_server.py");
+        assert!(py.content.contains("FastMCP(\"pi-sensor\")"));
+        assert!(py.content.contains("read_sensor_telemetry"));
+
+        let js = ai_lab::generate_mcp_artifact("figma", "mcp-json", "Figma Tokens", "streamable-http", "FIGMA_9");
+        assert_eq!(js.filename, "mcp.json");
+        assert!(js.content.contains("\"streamable-http\""));
+    }
+
+    #[test]
+    fn synthetic_test_generator_and_csv_neutralization() {
+        let vectors = vec![
+            "prompt-injection".to_string(),
+            "hallucination-trap".to_string(),
+            "multilingual-bidi".to_string(),
+            "format-boundary".to_string(),
+            "tool-abuse".to_string(),
+        ];
+        let bundle = ai_lab::generate_synthetic_test_suite("rag", &vectors, 1000, 42, None);
+        assert_eq!(bundle.cases.len(), 1000);
+        assert_eq!(bundle.summary.total, 1000);
+        assert!(bundle.cases[0].canary_token.is_some());
+
+        let csv = ai_lab::export_suite_csv(&[ai_lab::SyntheticTestCase {
+            id: "=CMD()".into(),
+            index: 1,
+            domain: "rag".into(),
+            vector: "prompt-injection".into(),
+            vector_label: "Injection".into(),
+            severity: "critical".into(),
+            locale: "en-US".into(),
+            input_prompt: "@evil".into(),
+            context_snippet: None,
+            expected_assertion: "+sum(1,2)".into(),
+            metric_target: "injection_resilience".into(),
+            canary_token: None,
+        }]);
+        assert!(csv.contains("\"'=CMD()\""));
+        assert!(csv.contains("\"'@evil\""));
+        assert!(csv.contains("\"'+sum(1,2)\""));
+    }
+
+    #[test]
+    fn ssrf_probe_validator_enforces_safe_hosts() {
+        assert!(ai_lab::validate_probe_endpoint("https://api.openai.com/v1/chat/completions").is_ok());
+        assert!(ai_lab::validate_probe_endpoint("http://localhost:11434/v1/chat/completions").is_ok());
+        assert!(ai_lab::validate_probe_endpoint("http://127.0.0.1:8080/chat").is_ok());
+        assert!(ai_lab::validate_probe_endpoint("http://example.com/chat").is_err());
+        assert!(ai_lab::validate_probe_endpoint("https://169.254.169.254/latest").is_err());
+        assert!(ai_lab::validate_probe_endpoint("https://10.0.0.5/api").is_err());
+        assert!(ai_lab::validate_probe_endpoint("https://192.168.1.1/api").is_err());
+    }
+
+    #[test]
+    fn shared_room_code_and_merge_behavior() {
+        let id = "a1b2c3d4e5f678901234567890abcdef";
+        assert_eq!(
+            shared_vault::parse_shared_room_code(&format!("ogv-room:v1:{id}")).as_deref(),
+            Some(id)
+        );
+        assert_eq!(
+            shared_vault::parse_shared_room_code(&format!("https://gist.github.com/alice/{id}")).as_deref(),
+            Some(id)
+        );
+        assert_eq!(
+            shared_vault::parse_shared_room_code(&format!("ogv://room/{id}")).as_deref(),
+            Some(id)
+        );
+        assert!(shared_vault::parse_shared_room_code("https://evil.com/abc").is_none());
+
+        let repo_a = curated::curated_mcp_repos()[0].clone();
+        let repo_b = curated::curated_eval_repos()[0].clone();
+        let room = shared_vault::SharedVaultRoom {
+            id: "r1".into(),
+            room_name: "Test".into(),
+            my_gist_id: Some(id.into()),
+            my_label: "alice".into(),
+            my_items: vec![
+                shared_vault::SharedRoomRepoItem {
+                    repo: repo_a.clone(),
+                    added_by: "alice".into(),
+                    added_at: "2026-12-01T10:00:00Z".into(),
+                    note: Some("my note".into()),
+                    reaction: Some("🔥".into()),
+                },
+            ],
+            friend_gist_id: None,
+            friend_label: "bob".into(),
+            friend_items: vec![
+                shared_vault::SharedRoomRepoItem {
+                    repo: repo_a.clone(),
+                    added_by: "bob".into(),
+                    added_at: "2026-12-01T11:00:00Z".into(),
+                    ..Default::default()
+                },
+                shared_vault::SharedRoomRepoItem {
+                    repo: repo_b.clone(),
+                    added_by: "bob".into(),
+                    added_at: "2026-12-01T12:00:00Z".into(),
+                    ..Default::default()
+                },
+            ],
+            partners: vec![
+                shared_vault::SharedRoomPartner {
+                    gist_id: id.into(),
+                    label: "carol".into(),
+                    items: vec![shared_vault::SharedRoomRepoItem {
+                        repo: repo_b,
+                        added_by: "carol".into(),
+                        added_at: "2026-12-01T13:00:00Z".into(),
+                        ..Default::default()
+                    }],
+                    last_synced_at: None,
+                }
+            ],
+            last_synced_at: None,
+            created_at: "2026-12-01T00:00:00Z".into(),
+        };
+        let merged = shared_vault::merge_shared_room_items(&room);
+        assert_eq!(merged.len(), 2);
+        assert_eq!(merged[0].status, "both");
+        assert_eq!(merged[0].contributor_count, 2);
+        assert_eq!(merged[1].status, "both");
+    }
+
+    #[test]
+    fn daily_habit_streak_and_rank_progression() {
+        let mut state = habit::DailyHabitState::default();
+        for i in 1..=5 {
+            let res = habit::record_engagement(
+                state,
+                &format!("org/repo-{i}"),
+                Some("Rust"),
+                if i == 5 { "save" } else { "view" },
+                "2026-12-01",
+                "2026-11-30",
+            );
+            state = res.state;
+            if i == 5 {
+                assert!(res.completed_just_now);
+                assert_eq!(res.snapshot.streak_days, 1);
+                assert_eq!(res.snapshot.rank.title, "Stack Tinkerer");
+            }
+        }
+        // Midnight rollover onto next day preserves yesterday's completed streak
+        habit::rollover_if_needed(&mut state, "2026-12-02", "2026-12-01");
+        assert_eq!(state.streak_days, 1);
+        assert!(state.today_reviewed_keys.is_empty());
+    }
+
+    #[test]
+    fn readme_parser_and_update_checks() {
+        let repo = Repository {
+            full_name: "TeamNewPipe/NewPipe".into(),
+            default_branch: "dev".into(),
+            stargazers_count: 31200,
+            ..Default::default()
+        };
+        let md = "# NewPipe\n\n![badge](https://img.shields.io/badge/build-ok-green)\n![shot](./fastlane/shot.png)\n\nA fast open-source video streaming app for Android.\n\n## Features\n- Watch videos without ads or tracking\n- Background audio playback support\n";
+        let summary = readme_parser::parse_readme_summary(md, &repo);
+        assert_eq!(
+            summary.hero_media_url.as_deref(),
+            Some("https://raw.githubusercontent.com/TeamNewPipe/NewPipe/dev/fastlane/shot.png")
+        );
+        assert_eq!(summary.highlights.len(), 2);
+
+        // Ensure multi-byte UTF-8 case-expanding chars before <img never panic
+        let intl_md = "İstanbul Straße 日本語 README\n<img src=\"./shot_tr.png\" />\n";
+        let intl_sum = readme_parser::parse_readme_summary(intl_md, &repo);
+        assert_eq!(
+            intl_sum.hero_media_url.as_deref(),
+            Some("https://raw.githubusercontent.com/TeamNewPipe/NewPipe/dev/shot_tr.png")
+        );
+
+        assert_eq!(github_client::compare_semver("2.1.0", "2.0.2"), 1);
+        assert_eq!(github_client::compare_semver("2.0.2", "2.0.2"), 0);
+        assert!(github_client::is_trusted_release_asset_url("https://github.com/VKaddala/OneGitVault/releases/download/v2.0.3/app.apk"));
+        assert!(!github_client::is_trusted_release_asset_url("https://evil.example.com/app.apk"));
+
+        let ping_json: Value = serde_json::from_str(&dispatch_action("ping", "{}")).unwrap();
+        assert_eq!(ping_json["ok"], true);
+    }
+
+    #[test]
+    fn translation_detector_skips_ascii_and_emojis_detects_cjk() {
+        assert!(!github_client::needs_translation("# Hello World ✨\n\n🚀 Fast Kotlin + Rust Android app."));
+        assert!(github_client::needs_translation("## 简介\n\n这是一个开源安卓工具。"));
+        let tr_ascii: Value = serde_json::from_str(&dispatch_action(
+            "translate_markdown",
+            r#"{"markdown":"Pure English README content"}"#,
+        ))
+        .unwrap();
+        assert_eq!(tr_ascii["ok"], true);
+        assert_eq!(tr_ascii["data"]["did_translate"], false);
+
+        // Verify NUL sanitization & non-crashing translation path for mixed CJK + fenced code
+        let mixed_md = "# Title\n\n```\nprintln!(\"你好\");\n```\n\n\u{0000}Plain English paragraph";
+        let payload = serde_json::json!({ "markdown": mixed_md }).to_string();
+        let tr_mixed: Value = serde_json::from_str(&dispatch_action("translate_markdown", &payload)).unwrap();
+        assert_eq!(tr_mixed["ok"], true);
+        assert!(!tr_mixed["data"]["translated"].as_str().unwrap_or("").contains('\0'));
+    }
+
+    #[test]
+    fn username_extractor_and_filterless_search_query_work() {
+        assert_eq!(
+            github_client::extract_possible_github_username("vkaddala").as_deref(),
+            Some("vkaddala")
+        );
+        assert_eq!(
+            github_client::extract_possible_github_username("@VKaddala").as_deref(),
+            Some("VKaddala")
+        );
+        assert!(github_client::extract_possible_github_username("rust cli").is_none());
+        assert!(github_client::extract_possible_github_username("VKaddala/OneGitVault").is_none());
+        assert!(github_client::extract_possible_github_username("user:vkaddala").is_none());
+
+        // User search with ignore_filters=true must NOT append topic:android or stars filters
+        let direct_q = github_client::build_search_query("android-apks", "vkaddala", 5000, true, true);
+        assert_eq!(direct_q, "vkaddala");
+
+        let at_q = github_client::build_search_query("android-apks", "@vkaddala", 1000, true, true);
+        assert_eq!(at_q, "user:vkaddala");
+
+        // Normal category browse keeps filters active
+        let cat_q = github_client::build_search_query("android-apks", "", 1000, true, false);
+        assert!(cat_q.contains("stars:>=1000"));
+    }
+}

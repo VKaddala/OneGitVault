@@ -1,0 +1,51 @@
+<?xml version="1.0" encoding="utf-8"?>
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut
+        android:shortcutId="ogv_discover"
+        android:enabled="true"
+        android:icon="@mipmap/ic_launcher"
+        android:shortcutShortLabel="@string/shortcut_discover_short">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:targetPackage="io.onegitvault.app"
+            android:targetClass="io.onegitvault.app.MainActivity">
+            <extra android:name="targetTab" android:value="discover" />
+        </intent>
+    </shortcut>
+    <shortcut
+        android:shortcutId="ogv_trending"
+        android:enabled="true"
+        android:icon="@mipmap/ic_launcher"
+        android:shortcutShortLabel="@string/shortcut_trending_short">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:targetPackage="io.onegitvault.app"
+            android:targetClass="io.onegitvault.app.MainActivity">
+            <extra android:name="targetTab" android:value="trending" />
+        </intent>
+    </shortcut>
+    <shortcut
+        android:shortcutId="ogv_spotlight"
+        android:enabled="true"
+        android:icon="@mipmap/ic_launcher"
+        android:shortcutShortLabel="@string/shortcut_spotlight_short">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:targetPackage="io.onegitvault.app"
+            android:targetClass="io.onegitvault.app.MainActivity">
+            <extra android:name="targetTab" android:value="spotlight" />
+        </intent>
+    </shortcut>
+    <shortcut
+        android:shortcutId="ogv_vault"
+        android:enabled="true"
+        android:icon="@mipmap/ic_launcher"
+        android:shortcutShortLabel="@string/shortcut_vault_short">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:targetPackage="io.onegitvault.app"
+            android:targetClass="io.onegitvault.app.MainActivity">
+            <extra android:name="targetTab" android:value="vault" />
+        </intent>
+    </shortcut>
+</shortcuts>

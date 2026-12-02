@@ -8,4 +8,8 @@
     <string name="app_author">VKaddala</string>
     <string name="widget_trending_title">Trending Repositories</string>
     <string name="widget_vault_title">Vault Release Tracker</string>
+    <string name="shortcut_discover_short">Discover</string>
+    <string name="shortcut_trending_short">Trending</string>
+    <string name="shortcut_spotlight_short">Spotlight</string>
+    <string name="shortcut_vault_short">Vault</string>
 </resources>

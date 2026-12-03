@@ -1,240 +1,223 @@
 # OneGitVault for Android — Setup & Build Guide
 
 <p align="center">
-  <img src="assets/icons/onegitvault.png" alt="OneGitVault Logo" width="80" height="80" />
+  <img src="assets/icons/onegitvault.png" alt="OneGitVault Logo" width="88" height="88" />
 </p>
 
 <p align="center">
-  <strong>Complete guide for building, running, and contributing to OneGitVault on Android</strong>
+  <strong>Complete setup, native Rust cross-compilation, testing, and release build guide for OneGitVault Android (<code>v3.1.0</code>)</strong>
 </p>
 
 ---
 
-## 📱 Overview
+## 📱 Architecture Overview
 
-**OneGitVault for Android** brings the desktop GitHub observatory to mobile devices with a native, edge-to-edge touch experience.
+OneGitVault for Android (`io.onegitvault.app`, `v3.1.0` / `versionCode 12`) is built with **native Kotlin + Jetpack Compose (Material 3)** backed by a **compiled Rust engine (`libonegitvault_core.so`)** communicating over JNI (`RustCore.invoke` / `RustCore.invokeProto`) and Protobuf (`prost` + `protobuf-kotlin-lite`).
 
-### Key Highlights
-- **Native Edge-to-Edge System Bars**: Transparent status bar and navigation bar with automatic light/dark icon contrast switching via `AndroidThemeBridge` and `WindowInsetsControllerCompat`.
-- **Ultra-Smooth 120Hz Scrolling**: Hardware-accelerated animations, throttled frame listeners, and low-memory tile layouts.
-- **Dual Vault Architecture**:
-  - **Vault Bookmarks**: Local bookmark store with automatic bidirectional GitHub Gist cloud synchronization (`onegitvault-bookmarks.json`).
-  - **GitHub Starred Explorer**: Direct access to your starred repositories via authenticated GitHub REST API.
-- **Translucent Search Flyout**: WhatsApp and Instagram-style search flyout with instant topic pills, live streaming search, and persistent search history.
-- **On-Demand README Translation**: Translate international documentation into English on-demand while preserving markdown formatting, code blocks, and badges.
-- **Native Android Share Sheet**: Share repository links directly to WhatsApp, Telegram, Slack, and other native apps.
+### Key Engineering Highlights
+- **Native Rust Core (`android/rust-core`)**:
+  - Handles GitHub REST, GraphQL batch verification, unauthenticated web HTML fallbacks (`HEAD` redirect -> `/expanded_assets/{tag}`, raw READMEs), deterministic README parsing (`readme_parser.rs`), Co-Watch Gist room merging (`shared_vault.rs`), AI Lab suite/boilerplate generation (`ai_lab.rs`), curated category pools (`curated.rs`), and Dev DNA streaks (`habit.rs`).
+  - Compiled with LTO & symbol stripping (`opt-level = "z"`) for `arm64-v8a`, `armeabi-v7a`, and `x86_64`.
+- **Fast, Low-Spinner Compose UI (`android/android`)**:
+  - Persistent Stale-While-Revalidate (`SWR`) feed snapshots and verified APK disk cache (`SecurePrefs`: `ogv_feed_cache_v1`, `ogv_apk_release_cache_v1`) warmed on startup.
+  - Quota-aware idle tab pre-warming, active-tab-scoped progress indicators, `HorizontalPager(beyondViewportPageCount = 1)`, 50% scroll look-ahead pagination, and Coil app-icon preloading.
+  - Two-stage progressive `Apps` store verification (Wave 1 fast render + silent Wave 2 fill), streaming HTTPS `.apk` downloads to system `Downloads`, pre-install SHA-256 & APK signer audit, and automatic `REQUEST_INSTALL_PACKAGES` permission resume (`ApkInstaller.kt`).
+  - Edge-to-edge Material 3 theming (`Obsidian Slate`, `AMOLED`, `Light`, Material You dynamic colors), encrypted PAT storage (Android Keystore AES-256-GCM), `WorkManager` 6-hour Release Radar, and Home Screen Widgets.
 
 ---
 
 ## 🛠️ Prerequisites
 
-Before building the Android app, ensure your workstation has the following installed:
+Ensure the following tools are installed on your workstation *(Node.js / Capacitor / external `protoc` binaries are **not** required to build the native Android app)*:
 
-| Tool | Recommended Version | Verification Command |
+| Tool | Version / Spec | Notes / Verification |
 |---|---|---|
-| **Node.js** | 18.x or 20.x LTS | `node --version` |
-| **npm** | 9.x or 10.x | `npm --version` |
-| **JDK (Java Development Kit)** | **Java 17** (Microsoft OpenJDK or Eclipse Temurin) | `java -version` |
-| **Android SDK** | API Level 34 (Android 14) & Build Tools 34.0.0 | `adb --version` |
-| **Android Device or Emulator** | Android 8.0+ (API 26+) with USB Debugging enabled | `adb devices` |
+| **JDK** | **Java 17** or **Java 21 LTS** | Gradle `8.14.3` + AGP `8.13.0` (`jvmTarget = '17'`). Verify with `java -version` |
+| **Android SDK** | **Compile/Target SDK 35**, Min SDK 24 (Android 7.0+) | SDK Platform 35 & Platform-Tools (`adb --version`) |
+| **Android NDK** | Side-by-side NDK via Android SDK Manager | Auto-discovered by `cargo-ndk` under `$ANDROID_HOME/ndk/` |
+| **Rust Toolchain** | `rustc` + `cargo` (Edition 2021) | `rustc --version` |
+| **Rust Android Targets** | `aarch64-linux-android`, `armv7-linux-androideabi`, `x86_64-linux-android` | `rustup target list --installed` |
+| **`cargo-ndk`** | `v4.x` (`cargo-ndk 4.1.2` tested) | `cargo install cargo-ndk` (`cargo ndk --version`) |
+
+> Protobuf schemas (`onegitvault.proto`) compile automatically during builds via `protoc-bin-vendored` (Rust `prost-build`) and Gradle's `com.google.protobuf` plugin (`0.9.4`).
 
 ---
 
-## 🌐 Environment Variables Setup
+## 🌐 Environment & Target Setup
 
-Ensure `JAVA_HOME` and `ANDROID_HOME` are configured in your system environment:
-
-### Windows (PowerShell)
-```powershell
-# Set JDK 17
-$env:JAVA_HOME = "C:\Program Files\Microsoft\jdk-17.0.21.102-hotspot"
-$env:PATH = "$env:JAVA_HOME\bin;$env:PATH"
-
-# Set Android SDK
-$env:ANDROID_HOME = "$env:LOCALAPPDATA\Android\Sdk"
-$env:PATH = "$env:ANDROID_HOME\platform-tools;$env:ANDROID_HOME\cmdline-tools\latest\bin;$env:PATH"
+### 1. Add Rust Cross-Compile Targets (One-Time)
+```bash
+cargo install cargo-ndk
+rustup target add aarch64-linux-android armv7-linux-androideabi x86_64-linux-android
 ```
 
-### macOS / Linux (Bash or Zsh)
+### 2. Configure Environment Variables
+
+#### Windows (PowerShell)
+```powershell
+$env:JAVA_HOME = "C:\Program Files\Microsoft\jdk-21.0.13.1-hotspot" # or JDK 17
+$env:ANDROID_HOME = "$env:LOCALAPPDATA\Android\Sdk"
+$env:PATH = "$env:JAVA_HOME\bin;$env:ANDROID_HOME\platform-tools;$env:ANDROID_HOME\cmdline-tools\latest\bin;$env:PATH"
+```
+
+#### macOS / Linux (Bash or Zsh)
 ```bash
-export JAVA_HOME="/usr/lib/jvm/java-17-openjdk" # or /Library/Java/JavaVirtualMachines/temurin-17.jdk/Contents/Home
+export JAVA_HOME="/usr/lib/jvm/java-17-openjdk" # or Temurin 17/21 path
 export ANDROID_HOME="$HOME/Android/Sdk"
 export PATH="$JAVA_HOME/bin:$ANDROID_HOME/platform-tools:$ANDROID_HOME/cmdline-tools/latest/bin:$PATH"
 ```
 
+Verify your Gradle local SDK path in `android/android/local.properties` if not already set by Android Studio:
+```properties
+sdk.dir=C\:\\Users\\<your-user>\\AppData\\Local\\Android\\Sdk
+```
+
 ---
 
-## 🚀 Step-by-Step Build Instructions
+## 🚀 Step-by-Step Build & Verification
 
-### 1. Navigate to the Android Directory
-```bash
-cd android
-```
+### 1. Run Rust Unit Tests & Build Native `.so` Libraries
+Compile `libonegitvault_core.so` for all supported Android ABIs into `android/android/app/src/main/jniLibs/`:
 
-### 2. Install Node Dependencies
-```bash
-npm install
-```
-
-### 3. Build the Web Application
-Compile the TypeScript code and bundle the production web assets:
-```bash
-npm run build
-```
-This generates the optimized web distribution inside `android/dist/`.
-
-### 4. Sync Web Assets with Capacitor
-Sync the bundled assets and plugins into the native Android Gradle project:
-```bash
-npx cap sync android
-```
-
-> **Note on Java Compatibility**: If Capacitor sync sets `JavaVersion.VERSION_21` inside `android/android/app/capacitor.build.gradle`, verify it specifies `JavaVersion.VERSION_17` to match JDK 17:
-> ```groovy
-> compileOptions {
->     sourceCompatibility JavaVersion.VERSION_17
->     targetCompatibility JavaVersion.VERSION_17
-> }
-> ```
-
-### 5. Build the Native Debug APK
-Run Gradle to assemble the Android package:
-
-**On Windows:**
+**Windows (PowerShell):**
 ```powershell
-cd android
+cd android/rust-core
+cargo test -- --nocapture
+cargo ndk -t arm64-v8a -t armeabi-v7a -t x86_64 -o ..\android\app\src\main\jniLibs build --release
+```
+
+**macOS / Linux:**
+```bash
+cd android/rust-core
+cargo test -- --nocapture
+cargo ndk -t arm64-v8a -t armeabi-v7a -t x86_64 -o ../android/app/src/main/jniLibs build --release
+```
+
+> Re-run `cargo ndk` whenever you edit Rust code under `android/rust-core/src/` or `onegitvault.proto`.
+
+---
+
+### 2. Test, Lint & Build Android APK
+
+**Windows (PowerShell):**
+```powershell
+cd ../android
+.\gradlew.bat testDebugUnitTest lintDebug assembleRelease --console=plain
+```
+
+**macOS / Linux:**
+```bash
+cd ../android
+chmod +x ./gradlew
+./gradlew testDebugUnitTest lintDebug assembleRelease --console=plain
+```
+
+To build a faster debug APK during local iteration:
+```powershell
 .\gradlew.bat assembleDebug
 ```
 
-**On macOS / Linux:**
-```bash
-cd android
-chmod +x ./gradlew
-./gradlew assembleDebug
-```
+**Generated Outputs:**
+- **Debug APK**: `android/android/app/build/outputs/apk/debug/app-debug.apk`
+- **Release APK** *(R8-minified + resource-shrunk)*: `android/android/app/build/outputs/apk/release/app-release.apk`
 
-The compiled APK will be generated at:
-```
-android/app/build/outputs/apk/debug/app-debug.apk
-```
+> Note: `build.gradle` signs `release` builds with `signingConfigs.debug` for local development unless you supply your own release keystore configuration.
 
 ---
 
-## 📲 Installing on Your Android Device
+## 📲 Installing on an Android Device
 
-### Option A: Install via ADB (Command Line)
-1. Connect your Android phone via USB and enable **USB Debugging** in Developer Options.
-2. Confirm your device is recognized:
+### Option A: Install via ADB
+1. Enable **Developer Options** and **USB Debugging** on your Android device (Android 7.0+ / API 24+).
+2. Verify device connection:
    ```bash
    adb devices
    ```
-3. Install the APK directly:
+3. Install the compiled APK:
    ```bash
-   adb install -r android/app/build/outputs/apk/debug/app-debug.apk
+   adb install -r android/android/app/build/outputs/apk/release/app-release.apk
    ```
 
-### Option B: Sideload Direct APK
-Copy the APK to your phone's storage or download the latest release from the [GitHub Releases](https://github.com/VKaddala/OneGitVault/releases/latest) page and tap to install.
+### Option B: Sideload Release Build
+Download the latest release APK from [GitHub Releases](https://github.com/VKaddala/OneGitVault/releases/latest) or copy `app-release.apk` to your device and install. When installing apps downloaded inside OneGitVault for the first time, grant **Install unknown apps** when prompted (`REQUEST_INSTALL_PACKAGES` auto-resumes upon return).
 
 ---
 
-## 💻 Web Development & Live Testing
+## 📦 Staging & Publishing a Release (Maintainers)
 
-You can also run and test the mobile UI directly in your desktop browser with mobile viewport emulation:
+From the repository root, stage the built release APK under `release/setup/` (matching `versionName` in `android/android/app/build.gradle`) and run the Node release script (reads credentials via `git credential fill` or `GITHUB_TOKEN`):
 
-```bash
-cd android
-npm run dev
-```
-Open `http://localhost:5173` in Chrome or Edge, open DevTools (`F12`), and toggle the **Device Toolbar** (`Ctrl+Shift+M`) to test responsive layouts.
-
-To open the project in **Android Studio**:
-```bash
-cd android
-npx cap open android
+```powershell
+Copy-Item "android\android\app\build\outputs\apk\release\app-release.apk" "release\setup\OneGitVault-Android-3.1.0.apk" -Force
+node scripts/publish-release.cjs --android
 ```
 
 ---
 
 ## 🏛️ Project Structure
 
+```text
+OneGitVault/
+├── android/
+│   ├── rust-core/                                  # Native Rust engine (Edition 2021)
+│   │   ├── proto/onegitvault.proto                 # JNI / Protobuf schemas
+│   │   ├── Cargo.toml                              # prost, ureq, serde, jni, protoc-bin-vendored
+│   │   ├── build.rs                                # Rust Protobuf codegen
+│   │   └── src/
+│   │       ├── lib.rs                              # JNI entrypoints (invoke / invokeProto), action router & tests
+│   │       ├── github_client.rs                    # REST, GraphQL batching, HEAD+expanded_assets web verification, update checks
+│   │       ├── curated.rs                          # Android/APK/Explore/AI category metadata & offline curated pools
+│   │       ├── shared_vault.rs                     # PIN-based Co-Watch Gist room sync & merge
+│   │       ├── ai_lab.rs                           # MCP artifact generator, red-team suite generator & SSRF probe validator
+│   │       ├── readme_parser.rs                    # Elevator-pitch summary & markdown media parser
+│   │       ├── habit.rs                            # Daily streak & Dev DNA rank logic
+│   │       └── models.rs                           # Rust DTOs matching Kotlin serialization
+│   └── android/                                    # Gradle / Jetpack Compose project (AGP 8.13.0, Gradle 8.14.3)
+│       ├── build.gradle & variables.gradle         # SDK 24..35, Kotlin 2.0.21, Protobuf plugin 0.9.4
+│       └── app/
+│           ├── build.gradle                        # Compose, Coil 2.7, WorkManager, Serialization, R8 & ABI filters
+│           └── src/
+│               ├── test/java/io/onegitvault/app/   # NativeUnitTest & ExampleUnitTest
+│               └── main/
+│                   ├── AndroidManifest.xml         # Permissions (INTERNET, REQUEST_INSTALL_PACKAGES), widgets, cutouts
+│                   ├── jniLibs/{arm64-v8a,armeabi-v7a,x86_64}/libonegitvault_core.so
+│                   └── java/io/onegitvault/app/
+│                       ├── MainActivity.kt         # Single-activity Compose host, HorizontalPager, SearchTopBar
+│                       ├── TrendingWidgetProvider.kt / VaultReleaseWidgetProvider.kt
+│                       ├── VaultReleaseWorker.kt   # 6-hour WorkManager release radar check
+│                       ├── data/                   # ApkInstaller, Models, QrCodeUtil, SecurePrefs, ShareHelper, VaultUtils
+│                       ├── rust/                   # RustCore (JNI bindings) & NativeRepository (SWR & APK cache bridge)
+│                       └── ui/
+│                           ├── MainViewModel.kt    # StateFlow store, SWR hydration, Wave 1/Wave 2, idle prefetch
+│                           ├── theme/Theme.kt      # Obsidian Slate, Dusk Coral, AMOLED, Light & Material You themes
+│                           ├── components/         # MarkdownRenderer, SharedComponents, VaultDialogs
+│                           └── screens/            # Discover, AndroidApps, Trending, Spotlight, AiLab, Vault, RepoDetail, Settings, GitHubAuth
+├── scripts/publish-release.cjs                     # GitHub release creator & asset uploader
+└── README.md
 ```
-OneGitVault/android/
-├── android/                             # Native Android Gradle Project
-│   ├── app/
-│   │   ├── src/main/AndroidManifest.xml # Permissions, orientations, and hardware acceleration
-│   │   ├── src/main/java/io/onegitvault/app/
-│   │   │   └── MainActivity.java        # Edge-to-edge window insets & AndroidThemeBridge
-│   │   └── build.gradle                 # Native app Gradle dependencies
-│   ├── build.gradle                     # Top-level Gradle configuration
-│   └── gradlew / gradlew.bat            # Gradle wrapper executable
-├── public/                              # Mobile launcher icons and assets
-├── src/
-│   ├── components/
-│   │   ├── BottomNav.tsx                # Floating elevated bottom navigation bar
-│   │   ├── CompactFilterBar.tsx         # Mobile category, sorting, and star filter chips
-│   │   ├── RepoCard.tsx                 # Touch-optimized repository tile with direct actions
-│   │   ├── RepoDetailSheet.tsx          # Swipeable README & release inspector sheet
-│   │   ├── SearchFlyout.tsx             # Translucent WhatsApp/Instagram-style search flyout
-│   │   ├── TopAppBar.tsx                # Edge-to-edge top bar with quota and refresh indicator
-│   │   ├── TrendingView.tsx             # Mobile GitHub trending feed (Daily/Weekly/Monthly)
-│   │   └── VaultView.tsx                # Dual-tab view: Gist Bookmarks & GitHub Starred
-│   ├── data/
-│   │   ├── categories.ts                # Mobile category definitions and icons
-│   │   └── curatedAndroidApks.ts        # Curated top-tier open-source Android APK projects
-│   ├── services/
-│   │   ├── bookmarkStore.ts             # Local storage bookmark manager
-│   │   ├── gistSync.ts                  # Bidirectional GitHub Gist backup & restore
-│   │   ├── githubApi.ts                 # Mobile-optimized GitHub REST API client
-│   │   ├── shareHelper.ts               # Web Share API & clipboard fallback
-│   │   └── translateService.ts          # On-demand markdown README translation
-│   ├── themes/                          # Mobile theme registry (GitHub Dark/Light, Sand, Twilight)
-│   ├── App.tsx                          # Root application orchestrator
-│   └── main.tsx                         # Entry point with safe-area viewport bindings
-├── capacitor.config.json                # Capacitor application configuration
-├── package.json                         # Node dependencies and scripts
-└── vite.config.ts                       # Vite bundling configuration
-```
-
----
-
-## 🔧 Native Bridges & Architecture Details
-
-### 1. `AndroidThemeBridge` (`MainActivity.java`)
-The native Android bridge injects a `window.AndroidThemeBridge` JavaScript interface into the WebView:
-```java
-public class ThemeBridgeInterface {
-    @JavascriptInterface
-    public void setStatusBarTheme(boolean isDark) {
-        runOnUiThread(() -> {
-            WindowInsetsControllerCompat controller =
-                WindowCompat.getInsetsController(getWindow(), getWindow().getDecorView());
-            controller.setAppearanceLightStatusBars(!isDark);
-            controller.setAppearanceLightNavigationBars(!isDark);
-        });
-    }
-}
-```
-Whenever the user toggles a theme (e.g. AMOLED Dark vs. Sand Light), `themeRegistry.ts` immediately updates DOM variables and signals the bridge. The bridge updates the system icon luminance, guaranteeing readability across all status and navigation bars.
-
-### 2. Edge-to-Edge System Insets
-The app runs completely under the status bar and navigation bar using Android's modern `WindowCompat.setDecorFitsSystemWindows(window, false)` APIs. The UI leverages `env(safe-area-inset-top)` and `env(safe-area-inset-bottom)` to guarantee content never collides with notches, punch-holes, or gesture pills.
 
 ---
 
 ## ❓ Troubleshooting & FAQs
 
-### Q: `assembleDebug` fails with `Unsupported class file major version`
-Ensure `JAVA_HOME` points to **JDK 17**. Check `java -version` and `javac -version`. Capacitor and the Android Gradle Plugin used in this project require Java 17.
+### Q: `cargo ndk` cannot locate the Android NDK
+Open **Android Studio -> SDK Manager -> SDK Tools**, install **NDK (Side by side)**, and make sure `ANDROID_HOME` points to your SDK root (or set `ANDROID_NDK_HOME` explicitly to `$ANDROID_HOME/ndk/<version>`).
+
+### Q: Rust compilation fails with `can't find crate for 'core'` or missing target
+Install all three Android targets before running `cargo ndk`:
+```bash
+rustup target add aarch64-linux-android armv7-linux-androideabi x86_64-linux-android
+```
+
+### Q: Gradle fails due to Java version incompatibility
+Set `JAVA_HOME` to **JDK 17** or **JDK 21 LTS** (the project configures `sourceCompatibility = VERSION_17`, `targetCompatibility = VERSION_17`, and `jvmTarget = '17'`).
 
 ### Q: Android SDK licenses are not accepted
-Run the SDK license acceptance tool:
-```bash
-%ANDROID_HOME%\cmdline-tools\latest\bin\sdkmanager.bat --licenses
+Accept pending SDK licenses before running Gradle:
+```powershell
+& "$env:ANDROID_HOME\cmdline-tools\latest\bin\sdkmanager.bat" --licenses
 ```
-Press `y` to accept all pending licenses.
 
-### Q: Device is not detected by `adb devices`
-1. Verify USB cable supports data transfer.
-2. In your device Settings, ensure **Developer Options** and **USB Debugging** are toggled ON.
-3. When prompted on your phone, accept the RSA fingerprint authorization key.
+### Q: Device is not listed by `adb devices`
+1. Use a data-capable USB cable and enable **Developer Options -> USB Debugging**.
+2. Accept the RSA debugging fingerprint prompt on your phone screen.

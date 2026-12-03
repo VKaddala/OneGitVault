@@ -1,5 +1,8 @@
 package io.onegitvault.app.ui.screens
 
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.grid.GridCells
@@ -8,15 +11,20 @@ import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.itemsIndexed
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.*
-import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import io.onegitvault.app.data.ReleaseAsset
@@ -25,18 +33,22 @@ import io.onegitvault.app.ui.MainUiState
 import io.onegitvault.app.ui.components.MorningBriefBanner
 import io.onegitvault.app.ui.components.RepoCard
 import io.onegitvault.app.ui.components.ScrollToTopFab
+import io.onegitvault.app.ui.theme.OgvColors
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun DiscoverScreen(
     state: MainUiState,
+    onSelectMode: (String) -> Unit = {},
     onSelectCategory: (String) -> Unit,
     onSelectSort: (String) -> Unit,
     onSelectPeriod: (String) -> Unit,
     onSelectMinStars: (Long) -> Unit,
     onSelectLanguage: (String) -> Unit,
+    onSetTrendingFilter: (scope: String, period: String, language: String) -> Unit = { _, _, _ -> },
     onClearSearch: () -> Unit,
     onRefresh: () -> Unit,
+    onRefreshTrending: () -> Unit = {},
     onLoadMore: () -> Unit,
     onOpenRepo: (Repository) -> Unit,
     onToggleBookmark: (Repository) -> Unit,
@@ -45,24 +57,34 @@ fun DiscoverScreen(
     onOpenDevDna: () -> Unit,
     onDismissBrief: () -> Unit,
 ) {
+    val isTrendingMode = state.discoverMode == "trending" && state.discoverSearchQuery.isBlank()
     val categories = if (state.isApkScope) state.meta.apkCategories else state.meta.exploreCategories
     val activeCategory = categories.find { it.id == state.discoverCategory } ?: categories.firstOrNull()
     val bookmarkedIds = remember(state.bookmarks) { state.bookmarks.map { it.id }.toHashSet() }
     val gridState = rememberLazyGridState()
     val scope = rememberCoroutineScope()
     val showScrollTop by remember { derivedStateOf { gridState.firstVisibleItemIndex >= 2 } }
+    val activeRepos = if (isTrendingMode) state.trendingRepos else state.discoverRepos
+    val activeLoading = if (isTrendingMode) state.trendingLoading else state.discoverLoading
 
-    val shouldLoadMore by remember(state.discoverHasMore, state.discoverLoading, state.discoverLoadingMore, state.discoverRepos.size) {
+    val shouldLoadMore by remember(
+        isTrendingMode,
+        state.discoverHasMore,
+        state.discoverLoading,
+        state.discoverLoadingMore,
+        state.discoverRepos.size,
+    ) {
         derivedStateOf {
             val info = gridState.layoutInfo
             val lastVisible = info.visibleItemsInfo.lastOrNull()?.index ?: -1
             val total = info.totalItemsCount
-            state.discoverHasMore &&
+            !isTrendingMode &&
+                state.discoverHasMore &&
                 !state.discoverLoading &&
                 !state.discoverLoadingMore &&
                 state.discoverRepos.isNotEmpty() &&
                 total > 0 &&
-                lastVisible >= (total - 6).coerceAtLeast(0)
+                lastVisible >= (total / 2).coerceAtLeast(1)
         }
     }
     LaunchedEffect(shouldLoadMore) {
@@ -74,6 +96,7 @@ fun DiscoverScreen(
     var sortExpanded by remember { mutableStateOf(false) }
     var starsExpanded by remember { mutableStateOf(false) }
     var langExpanded by remember { mutableStateOf(false) }
+    var trendingLangExpanded by remember { mutableStateOf(false) }
 
     val periodLabel = when (state.discoverPeriod) {
         "week" -> "This Week"
@@ -95,7 +118,7 @@ fun DiscoverScreen(
     }
 
     Column(modifier = Modifier.fillMaxSize()) {
-        // Slim Single-Row Compact Filter Pill Bar (Scope moved cleanly into SearchTopBar)
+        // Slim Contextual Filter Chip Strip (Android / Global / Trending selected from top bar)
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -109,7 +132,7 @@ fun DiscoverScreen(
                     selected = true,
                     onClick = onClearSearch,
                     leadingIcon = { Icon(Icons.Rounded.Public, null, modifier = Modifier.size(15.dp)) },
-                    label = { Text("All GitHub: \"${state.discoverSearchQuery}\"") },
+                    label = { Text("Smart Search: \"${state.discoverSearchQuery}\"") },
                     trailingIcon = { Icon(Icons.Rounded.Close, "Clear search", modifier = Modifier.size(15.dp)) },
                 )
                 AssistChip(
@@ -117,6 +140,54 @@ fun DiscoverScreen(
                     leadingIcon = { Icon(Icons.Rounded.RestartAlt, null, modifier = Modifier.size(15.dp)) },
                     label = { Text("Back to Feed") },
                 )
+            } else if (isTrendingMode) {
+                FilterChip(
+                    selected = state.trendingScope == "apk",
+                    onClick = { onSetTrendingFilter("apk", state.trendingPeriod, state.trendingLanguage) },
+                    leadingIcon = { Icon(Icons.Rounded.Android, null, modifier = Modifier.size(15.dp)) },
+                    label = { Text("Android APKs", maxLines = 1) },
+                )
+                FilterChip(
+                    selected = state.trendingScope == "all",
+                    onClick = { onSetTrendingFilter("all", state.trendingPeriod, state.trendingLanguage) },
+                    leadingIcon = { Icon(Icons.Rounded.Public, null, modifier = Modifier.size(15.dp)) },
+                    label = { Text("All Repos", maxLines = 1) },
+                )
+                listOf(
+                    Triple("daily", "Today", Icons.Rounded.Today),
+                    Triple("weekly", "Week", Icons.Rounded.DateRange),
+                    Triple("monthly", "Month", Icons.Rounded.CalendarMonth),
+                ).forEach { (key, label, icon) ->
+                    FilterChip(
+                        selected = state.trendingPeriod == key,
+                        onClick = { onSetTrendingFilter(state.trendingScope, key, state.trendingLanguage) },
+                        leadingIcon = { Icon(icon, null, modifier = Modifier.size(15.dp)) },
+                        label = { Text(label, maxLines = 1) },
+                    )
+                }
+                Box {
+                    FilterChip(
+                        selected = state.trendingLanguage.isNotEmpty(),
+                        onClick = { trendingLangExpanded = true },
+                        leadingIcon = { Icon(Icons.Rounded.Code, null, modifier = Modifier.size(15.dp)) },
+                        label = { Text(state.trendingLanguage.ifBlank { "Language" }, maxLines = 1) },
+                        trailingIcon = { Icon(Icons.Rounded.KeyboardArrowDown, null, modifier = Modifier.size(17.dp)) },
+                    )
+                    DropdownMenu(expanded = trendingLangExpanded, onDismissRequest = { trendingLangExpanded = false }) {
+                        listOf("", "Kotlin", "Rust", "Python", "TypeScript", "Go", "C++", "Java", "Swift", "Dart").forEach { lang ->
+                            DropdownMenuItem(
+                                text = { Text(lang.ifBlank { "All Languages" }) },
+                                onClick = {
+                                    trendingLangExpanded = false
+                                    onSetTrendingFilter(state.trendingScope, state.trendingPeriod, lang)
+                                },
+                                trailingIcon = if (state.trendingLanguage.equals(lang, ignoreCase = true)) {
+                                    { Icon(Icons.Rounded.Check, null, modifier = Modifier.size(16.dp)) }
+                                } else null,
+                            )
+                        }
+                    }
+                }
             } else {
                 Box {
                     FilterChip(
@@ -254,33 +325,45 @@ fun DiscoverScreen(
         }
 
         var pullTriggered by remember { mutableStateOf(false) }
-        LaunchedEffect(state.discoverLoading) {
-            if (!state.discoverLoading) pullTriggered = false
+        LaunchedEffect(activeLoading) {
+            if (!activeLoading) pullTriggered = false
         }
 
         Box(modifier = Modifier.weight(1f)) {
             PullToRefreshBox(
-                isRefreshing = pullTriggered && state.discoverLoading,
+                isRefreshing = pullTriggered && activeLoading,
                 onRefresh = {
                     pullTriggered = true
-                    onRefresh()
+                    if (isTrendingMode) onRefreshTrending() else onRefresh()
                 },
                 modifier = Modifier.fillMaxSize(),
             ) {
-                if (state.discoverRepos.isEmpty() && !state.discoverLoading) {
+                if (activeRepos.isEmpty() && !activeLoading) {
                     Box(modifier = Modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.Center) {
                         Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                            Icon(Icons.Rounded.SearchOff, null, modifier = Modifier.size(40.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
-                            Text("No matching repositories found", style = MaterialTheme.typography.titleSmall)
+                            Icon(
+                                imageVector = if (isTrendingMode) Icons.Rounded.Whatshot else Icons.Rounded.SearchOff,
+                                contentDescription = null,
+                                modifier = Modifier.size(40.dp),
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                            Text(
+                                if (isTrendingMode) "No trending repositories right now" else "No matching repositories found",
+                                style = MaterialTheme.typography.titleSmall,
+                            )
                             FilledTonalButton(
                                 onClick = {
-                                    onClearSearch()
-                                    onSelectPeriod("today")
-                                    onSelectSort("stars")
-                                    onSelectMinStars(0L)
+                                    if (isTrendingMode) {
+                                        onRefreshTrending()
+                                    } else {
+                                        onClearSearch()
+                                        onSelectPeriod("today")
+                                        onSelectSort("stars")
+                                        onSelectMinStars(0L)
+                                    }
                                 },
                             ) {
-                                Text("Reset Filters")
+                                Text(if (isTrendingMode) "Refresh Trending" else "Reset Filters")
                             }
                         }
                     }
@@ -293,7 +376,7 @@ fun DiscoverScreen(
                         horizontalArrangement = Arrangement.spacedBy(12.dp),
                         modifier = Modifier.fillMaxSize(),
                     ) {
-                        if (!state.morningBriefDismissedToday) {
+                        if (!state.morningBriefDismissedToday && !isTrendingMode) {
                             item(span = { GridItemSpan(maxLineSpan) }) {
                                 MorningBriefBanner(
                                     dna = state.habitSnapshot,
@@ -305,7 +388,7 @@ fun DiscoverScreen(
                         }
 
                         itemsIndexed(
-                            items = state.discoverRepos,
+                            items = activeRepos,
                             key = { _, item -> item.id },
                         ) { _, item ->
                             RepoCard(
@@ -319,7 +402,7 @@ fun DiscoverScreen(
                             )
                         }
 
-                        if (state.discoverLoadingMore) {
+                        if (!isTrendingMode && state.discoverLoadingMore) {
                             item(span = { GridItemSpan(maxLineSpan) }) {
                                 Box(
                                     modifier = Modifier.fillMaxWidth().padding(18.dp),
@@ -328,7 +411,7 @@ fun DiscoverScreen(
                                     CircularProgressIndicator(modifier = Modifier.size(28.dp))
                                 }
                             }
-                        } else if (!state.discoverLoading && !state.discoverHasMore && state.discoverRepos.isNotEmpty()) {
+                        } else if (!isTrendingMode && !state.discoverLoading && !state.discoverHasMore && state.discoverRepos.isNotEmpty()) {
                             item(span = { GridItemSpan(maxLineSpan) }) {
                                 Row(
                                     modifier = Modifier.fillMaxWidth().padding(vertical = 10.dp),

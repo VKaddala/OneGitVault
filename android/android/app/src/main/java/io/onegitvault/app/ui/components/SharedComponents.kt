@@ -90,6 +90,9 @@ fun SearchTopBar(
     isVault: Boolean = false,
     spotlightKeywords: List<SpotlightKeyword> = emptyList(),
     vaultTagSuggestions: List<String> = emptyList(),
+    searchHistory: List<String> = emptyList(),
+    onRemoveSearchHistory: (String) -> Unit = {},
+    onClearSearchHistory: () -> Unit = {},
     modeOptions: List<TopBarModeOption> = emptyList(),
     selectedModeId: String = "",
     onSelectMode: (String) -> Unit = {},
@@ -113,7 +116,6 @@ fun SearchTopBar(
     val focusRequester = remember { FocusRequester() }
     val focusManager = LocalFocusManager.current
     val keyboardController = LocalSoftwareKeyboardController.current
-    val defaultTags = remember { listOf("android apk", "ollama", "rust cli", "compose", "fastapi", "scrcpy") }
     val activeMode = remember(modeOptions, selectedModeId) {
         modeOptions.find { it.id == selectedModeId } ?: modeOptions.firstOrNull()
     }
@@ -498,13 +500,36 @@ fun SearchTopBar(
                             modifier = Modifier.padding(vertical = 8.dp),
                         )
                     }
-                } else {
-                    defaultTags.forEach { tag ->
-                        SuggestionChip(
-                            onClick = { submitQuery(tag) },
-                            label = { Text(tag) },
+                } else if (searchHistory.isNotEmpty()) {
+                    AssistChip(
+                        onClick = onClearSearchHistory,
+                        leadingIcon = { Icon(Icons.Rounded.DeleteSweep, null, modifier = Modifier.size(15.dp)) },
+                        label = { Text("Clear") },
+                    )
+                    searchHistory.forEach { term ->
+                        InputChip(
+                            selected = activeSearchQuery.equals(term, ignoreCase = true),
+                            onClick = { submitQuery(term) },
+                            leadingIcon = { Icon(Icons.Rounded.History, null, modifier = Modifier.size(14.dp)) },
+                            label = { Text(term, maxLines = 1) },
+                            trailingIcon = {
+                                Icon(
+                                    imageVector = Icons.Rounded.Close,
+                                    contentDescription = "Remove $term",
+                                    modifier = Modifier
+                                        .size(15.dp)
+                                        .clickable { onRemoveSearchHistory(term) },
+                                )
+                            },
                         )
                     }
+                } else {
+                    Text(
+                        text = "Recent searches appear here — type a repo name, topic, or @user",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(vertical = 8.dp),
+                    )
                 }
             }
         }
@@ -536,8 +561,8 @@ fun FloatingBottomNav(
 ) {
     val haptic = LocalHapticFeedback.current
     val tabs = listOf(
-        Triple(MainTab.DISCOVER, "Discover", Icons.Rounded.Explore),
-        Triple(MainTab.TRENDING, "Trending", Icons.Rounded.Whatshot),
+        Triple(MainTab.DISCOVER, "Explore", Icons.Rounded.Explore),
+        Triple(MainTab.ANDROID_APPS, "Apps", Icons.Rounded.Android),
         Triple(MainTab.SPOTLIGHT, "Spotlight", Icons.Rounded.AutoAwesome),
         Triple(MainTab.AI_LAB, "AI Lab", Icons.Rounded.Biotech),
         Triple(MainTab.VAULT, "Vault", Icons.Rounded.Bookmarks),

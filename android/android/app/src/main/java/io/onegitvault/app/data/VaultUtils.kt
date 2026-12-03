@@ -127,6 +127,11 @@ object VaultUtils {
             append((annotation?.installedPackage ?: "").lowercase(Locale.ROOT)).append(' ')
             append(tags.joinToString(" ") { "#$it $it" })
         }
+        val hayCompact = hay.replace(Regex("""[\s\-_/.]+"""), "")
+        val cleanCompact = clean.replace(Regex("""[\s\-_/.#]+"""), "")
+        if (cleanCompact.length >= 3 && hayCompact.contains(cleanCompact)) {
+            return true
+        }
         return tokens.all { tok ->
             if (tok.startsWith("#")) {
                 val tagQ = tok.removePrefix("#")

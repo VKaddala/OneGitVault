@@ -372,4 +372,20 @@ class NativeUnitTest {
         assertFalse(matrix[1][1])
         assertTrue(matrix[matrix.size - 8][8])
     }
+
+    @Test
+    fun vaultSearchIntelligentCompoundMatchingWorks() {
+        val repo = Repository(
+            id = 99L,
+            name = "CapCraft",
+            fullName = "vkaddala/CapCraft",
+            description = "Fast screen capture utility",
+            language = "Kotlin",
+        )
+        val ann = VaultAnnotation(note = "Screen recorder", tags = listOf("utility"))
+        assertTrue(VaultUtils.matchesVaultQuery(repo, ann, "cap craft"))
+        assertTrue(VaultUtils.matchesVaultQuery(repo, ann, "capcraft"))
+        assertTrue(VaultUtils.matchesVaultQuery(repo, ann, "cap-craft"))
+        assertFalse(VaultUtils.matchesVaultQuery(repo, ann, "nonexistent xyz"))
+    }
 }

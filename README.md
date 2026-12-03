@@ -5,190 +5,211 @@
 </p>
 
 <p align="center">
-  <strong>OneGitVault is a Spotlighter for Developers — Like Reels & Shorts Scroll for Open-Source Repositories.</strong><br>
-  <em>Discover high-impact repositories in seconds, co-watch with friends, generate AI synthetic data, and install APKs securely.</em>
+  <strong>GitHub Explorer · Reels-Style Spotlight · Verified Free Android APK Store · Living Vault · AI Lab</strong><br />
+  <em>Discover open-source projects faster, stream verified APK builds directly from GitHub Releases, test AI endpoints, and sync your personal &amp; shared vaults across Android and Windows.</em>
 </p>
 
 <p align="center">
-  <a href="SETUP_ANDROID.md"><img src="https://img.shields.io/badge/Android-Native_Compose-3DDC84?style=for-the-badge&logo=android&logoColor=white" alt="Android Native Compose" /></a>
-  <img src="https://img.shields.io/badge/Rust-Native_Core-000000?style=for-the-badge&logo=rust&logoColor=white" alt="Rust Native Core" />
-  <a href="https://github.com/VKaddala/OneGitVault"><img src="https://img.shields.io/badge/Windows-v2.3.0-0078D6?style=for-the-badge&logo=windows&logoColor=white" alt="Windows v2.3.0" /></a>
-  <a href="LICENSE"><img src="https://img.shields.io/badge/License-PolyForm--Noncommercial-blue?style=for-the-badge" alt="License" /></a>
+  <a href="https://github.com/VKaddala/OneGitVault/releases/latest"><img src="https://img.shields.io/badge/Android-v3.1.0_(Compose_%2B_Rust)-3DDC84?style=for-the-badge&logo=android&logoColor=white" alt="Android v3.1.0" /></a>
+  <a href="https://github.com/VKaddala/OneGitVault/releases"><img src="https://img.shields.io/badge/Windows-v2.3.0_(Electron_%2B_React)-0078D6?style=for-the-badge&logo=windows&logoColor=white" alt="Windows v2.3.0" /></a>
+  <img src="https://img.shields.io/badge/Rust-Native_JNI_%2B_Protobuf-000000?style=for-the-badge&logo=rust&logoColor=white" alt="Rust Core" />
+  <a href="LICENSE"><img src="https://img.shields.io/badge/License-PolyForm_Noncommercial_1.0.0-FD746C?style=for-the-badge" alt="License" /></a>
 </p>
 
 ---
 
-### 📥 Downloads & Releases
+## Downloads
 
-| Platform | Latest Version | Package | Download Link |
+| Platform | Current Version | Artifact | Minimum Requirements |
 | :--- | :--- | :--- | :--- |
-| **Android Mobile** | **v3.0.1** 🚀 *(Patch & Fix Update)* | `OneGitVault-Android-3.0.1.apk` | [**Download Android APK**](https://github.com/VKaddala/OneGitVault/releases/latest) |
-| **Windows Desktop** | **v2.3.0** | `OneGitVault-Setup-2.3.0.exe` (~98 MB) | [**Download Windows Installer**](https://github.com/VKaddala/OneGitVault/releases/tag/v2.3.0) |
+| **Android Mobile** | **v3.1.0** | [`OneGitVault-Android-3.1.0.apk`](release/OneGitVault-Android-3.1.0.apk) | Android 7.0+ (API 24–35), `arm64-v8a` / `armeabi-v7a` / `x86_64` |
+| **Windows Desktop** | **v2.3.0** | `OneGitVault-Setup-2.3.0.exe` / Unpacked x64 | Windows 10/11 (x64) |
 
 ---
 
-## 🌟 The Narrative: Why OneGitVault?
+## Why OneGitVault?
 
-> **The way developers discover open source is broken.**  
-> We search GitHub, star five interesting libraries at midnight, and promptly forget them forever. We drown in 10,000-word README files just to find out whether a library actually solves our problem.  
-> 
-> **OneGitVault is a spotlighter for developers — something like an Instagram Reels and YouTube Shorts scroll for open-source repositories.**  
-> Swipe up through the world's most exciting repositories, digest 5-second elevator pitches ("What It Is & Solves"), test-drive preview media, and save projects to a **Living Vault**. 
+Traditional GitHub browsing breaks down quickly on everyday developer workflows:
+- Searching GitHub leaves you buried in dozens of tabs and long READMEs just to understand what a repo actually builds.
+- Mobile discovery mixes libraries and documentation lists alongside real apps, making it frustrating to find repositories that actually ship installable `.apk` releases.
+- Bookmarks end up forgotten, foreign-language documentation slows down evaluation, and transferring mobile discoveries back to your laptop IDE takes extra steps.
 
-But OneGitVault goes beyond discovery. It includes an **AI Lab** for Model Context Protocol (MCP) and Synthetic Data generation, a **Direct APK Installer** for open-source Android apps, and **Shared Rooms** for collaborative peer-to-peer repository discovery. 
-
-All powered by a blazing-fast **Native Android (Jetpack Compose)** UI and an ultra-performant **Native Rust Core** via JNI & Protobuf on mobile, paired with a heavy-duty **Electron** observatory for Windows.
+**OneGitVault** unifies five tools into one dual-platform workspace — **GitHub Explorer**, **Spotlight** (vertical short-form repo discovery), **Verified Free App & APK Installer**, **Living Vault** (with Desktop Handoff & PIN-based Co-Watch Rooms), and **AI Lab** (MCP + Red-Team Eval Studio) — backed by zero third-party databases.
 
 ---
 
-## 📱 OneGitVault for Android — Native Core (v3.0.1)
+## Platform Feature Matrix
 
-### 🎬 1. Spotlight Feed — "Reels for Developers"
-- **Infinite Vertical Discovery**: Effortlessly swipe through trending repositories like an Instagram or TikTok reel, optimized for 120Hz high-refresh mobile screens.
-- **Smart Elevator Pitches**: Say goodbye to endless scrolling. OneGitVault parses complex READMEs and summarizes each project into a **"What It Is & Solves"** executive brief.
-- **Smart Shuffle Algorithm**: Seamlessly randomizes the feed while intelligently deduplicating against your recently viewed history to prevent repetitive scrolls.
-- **Double-Tap to Vault**: Double-tap any card on screen for an instant haptic tick and glowing animated bookmarking gesture.
-
-### 🧪 2. AI Lab: MCP & Safety Evaluation
-- **Model Context Protocol (MCP)**: Discover, filter, and build MCP connectors (Database, Hardware, CRM, Figma). Generate instant FastMCP Python/TypeScript artifacts.
-- **Synthetic Data Generator**: Generate bulk test cases for AI red-teaming (Prompt Injection, Hallucination Traps, Format Boundaries) and export as JSONL, CSV, or Promptfoo YAML.
-- **Endpoint Stress Test**: Direct-probe local or remote LLM endpoints (e.g., Ollama, OpenAI) with generated edge cases directly from your phone.
-
-### 🤝 3. Collaborative Co-Watch (Shared Rooms)
-- **Peer-to-Peer Discovery**: Share curated repositories and notes with friends securely.
-- **Secret Gist Backend**: Shared rooms are backed entirely by unlisted Secret GitHub Gists — absolutely zero third-party servers or databases.
-- **Instant Join**: Invite friends via dynamic QR codes or deep links (`ogv://room/...`).
-- **Conflict-Free Merging**: Seamlessly merge "Your" picks and "Friend's" picks into a unified consensus feed.
-
-### 📦 4. Direct APK Downloader, Permission Guard & Security Auditor
-- **Direct HTTPS Streaming & Public Downloads**: Streams `.apk` assets directly from trusted GitHub/CDN URLs with a live MB/percentage progress card, ZIP/APK header & SHA-256 verification, and reliable saving into your device's system `Downloads` folder.
-- **Interactive Install Permission & Auto-Resume**: Guides you through Android's `"Install unknown apps"` permission (`REQUEST_INSTALL_PACKAGES`) before launching the installer and automatically resumes installation once granted.
-- **Launch Update Badge in Search Bar**: Checks GitHub Releases on launch and surfaces an actionable update pill directly inside the top search bar.
-- **Security Auditor & Release Radar**: Analyzes requested APK permissions, verifies cryptographic signer fingerprints against installed apps, and tracks updates for your installed GitHub APKs.
-
-### 🛡️ 5. The Living Vault & Desktop Handoff
-- **Local-First Folders**: Organize your saved repositories into custom Vault Folders.
-- **Desktop Handoff Queue**: Queue repositories on your phone while commuting, and pull the "Laptop Handoff" list when you get to your IDE.
-- **Private Gist Sync**: Back up your entire Vault (bookmarks, folders, annotations, and history) to a private GitHub Gist for cross-device syncing.
-
-### 🧬 6. Habit Tracking & Dev DNA Cards
-- **Developer Streaks**: Track your daily repo discovery streaks and rank up (e.g., "Stack Tinkerer" -> "Vault Legend").
-- **Pure OLED Social Cards**: Generate stunning, high-DPI social media share cards for your Dev DNA or specific repositories.
-- **Fast Spotlight & README Translation**: Tap the symbol-only translate button directly on any Spotlight card (`Translate`) or in README details powered by the Rust `translate_batch` parallel translator, preserving fenced code blocks.
+| Capability | Android (`v3.1.0`) | Windows Desktop (`v2.3.0`) |
+| :--- | :--- | :--- |
+| **GitHub Repository Explorer** | Explore tab (**Android**, **Global**, **Trending** modes) | Multi-column Explore grid/list + filters & infinite scroll |
+| **Intelligent & Entity Search** | Compound/spaced match, `@user`, `owner/repo`, removable search history | `Ctrl+K` / `Cmd+K` frosted Command Palette + topic chips |
+| **Trending Feeds** | Integrated Trending mode (Daily/Weekly/Monthly, APK or All scope) | Dedicated In-App Trending modal/view + filter retention |
+| **Verified Free Android APK Store** | Dedicated **Apps** tab filtering exclusively verified `.apk` releases | Release asset inspector & download manager |
+| **APK Security & Permission Guard** | ABI check, SHA-256 & APK header verification, signer diff, `REQUEST_INSTALL_PACKAGES` flow | — |
+| **Spotlight Feed** | 120Hz vertical pager, "What It Is & Solves" summary, Smart Shuffle, double-tap save | — |
+| **README Inspector & Translation** | Native Markdown renderer + batch English translation (code blocks preserved) | GFM + DOMPurify sanitizer + parallel batch English translation |
+| **Living Vault & Gist Sync** | Folders, notes/tags, Watch/Release Radar, Installed App matcher, `WorkManager` + Widgets | Bookmarks, Starred viewer, bidirectional secret Gist backup |
+| **Friends Co-Watch Rooms** | Gist-backed rooms with **6-digit random numeric Room PIN** (`@handle#PIN`) | Gist-backed Shared Rooms (`onegitvault-shared-room.json`) |
+| **Desktop Handoff Kit** | Laptop queue generating `git clone` Bash/PowerShell scripts & QR handoff | Receives starred/vaulted repos synced via GitHub Gist |
+| **AI Lab Studio** | MCP catalog & FastMCP/config builder + Synthetic safety suite + Endpoint probe | MCP catalog & config generator + Edge-case suite + Endpoint prober |
+| **Auto-Update & Security** | Launch update pill + Hardware Keystore AES-256-GCM token + OAuth Device Flow | Silent Inno Setup updater + Windows Git Credential Manager detection |
 
 ---
 
-## 💻 OneGitVault for Windows — Standalone Desktop Observatory (v2.3.0)
+## Android Companion (`v3.1.0` — Kotlin Compose + Rust Core)
 
-For desktop workstations, OneGitVault delivers an ultra-fast, native command center engineered with **Electron**, **React**, **TypeScript**, and **Tailwind CSS** that eliminates dozens of open browser tabs.
+Engineered with **Jetpack Compose (Material 3)** on top of a compiled **Rust (`onegitvault_core`)** backend communicating over JNI + Protobuf (`prost`).
 
-### 🚀 1. Real-Time Repository Streaming & Live Telemetry
-- **Infinite Auto-Streaming**: Search and stream through hundreds of millions of open-source projects across GitHub with zero pagination friction or lag.
-- **Instant `git clone` Copy**: Single-click clone URL copy with animated visual checkmark feedback.
-- **Live Metadata Telemetry**: Color-coded language dots, official SPDX license tags, real-time calendar update timestamps, and compact Star/Fork telemetry.
+### 1. Explore — Unified Android, Global & Trending Hub
+- **Unified Top Bar Modes**: Switch effortlessly between **Android**, **Global**, and **Trending** straight from the top capsule without extra toolbar clutter.
+- **Broad Android & Mobile Categories**: Browse **Android** (`topic:android`), **APK**, **Android App**, **Mobile App**, **Mobile**, **Media & Streaming**, **Tools & System**, **Privacy & Security**, **Launchers & UI**, and **AI & Productivity** — showing the full ecosystem of apps, libraries, tools, and SDKs on Explore.
+- **Intelligent Search & Controllable History**: Queries automatically expand spaced/compound names (e.g., `cap craft` matches `CapCraft` / `cap-craft`), support direct `@username` profiles and `owner/repo` lookups, store recent searches locally in `SecurePrefs`, and let you remove individual search chips (`×`) or clear history cleanly.
+- **Instant Stale-While-Revalidate (SWR) & Idle Prefetch**: Paints persisted snapshots immediately at startup (`0 ms`), silently revalidates stale feeds in the background without flashing spinners, pre-warms adjacent tabs (`beyondViewportPageCount = 1`) after launch while respecting GitHub Search quotas, and triggers **50% viewport look-ahead** pagination with Coil app-icon preloading.
 
-### 🔥 2. In-App GitHub Trending Explorer
-- **Native In-App Modal**: Explore GitHub's trending open-source projects without leaving the desktop workspace.
-- **State-Preserving Back Navigation**: Click any trending repository to preview its live documentation and release assets. Press `Esc` to return to your exact trending list, preserving your scroll position and language filters.
+### 2. Apps — Strict Verified Free `.apk` Store & Safe Installer
+- **Fast Two-Stage Progressive Verification**: Immediately verifies the first batch of uncached candidates (Wave 1) and fills remaining verified `.apk` releases silently in Wave 2 without blocking the screen. Uses single-request **GitHub GraphQL batching** when signed in, or a zero-quota **`HEAD` redirect + compact `expanded_assets` HTML** path across a **10-worker** pool backed by persistent `SecurePrefs` APK caching (`ogv_apk_release_cache_v1`) and negative non-APK caching.
+- **Only Verified `.apk` Releases Shown**: Searches across `Android`, `APK`, `Android App`, `Mobile App`, `Mobile`, and focused categories, strictly displaying cards if and only if a device-compatible `.apk` binary exists. Checksums, desktop archives, source-only libraries, and non-installable `.aab` play bundles are excluded automatically.
+- **Zero-Noise Storefront Cards**: Cards show **only** the app icon/name, release version tag + compatible `.apk` download buttons, and a direct **`Info`** action button.
+- **Download Manager, Signer Audit & Permission Guard**:
+  - Streams `.apk` binaries over HTTPS from trusted GitHub release hosts directly into public system `Downloads` with live MB/percentage progress.
+  - Verifies ZIP/APK magic bytes, SHA-256 digests, requested Android permissions, and certificate signer fingerprints against currently installed packages (`ApkInstaller.kt`).
+  - Checks `canRequestPackageInstalls()` (`REQUEST_INSTALL_PACKAGES`) before launching the system installer and automatically resumes installation when permission is granted.
 
-### 🔍 3. Global Command Palette (`Ctrl+K` / `Cmd+K`) Search Flyout
-- **Instant Hotkey Access**: Press `Ctrl+K` / `Cmd+K` anywhere to reveal a floating, frosted search flyout with instant `Esc` dismissal.
-- **Topic & Entity Search**: Search across keywords, curated topics, `owner/repo` identifiers, and `@user` developer handles.
+### 3. Spotlight — Vertical "Reels for Developers"
+- **120Hz Vertical Swipe Discovery**: Swipe smoothly through repositories in a full-height `VerticalPager` with quick topic pills.
+- **5-Second Elevator Pitch**: Rust parses README files into a concise **"What It Is & Solves"** summary with preview hero media.
+- **Smart Shuffle & Gestures**: Smart Shuffle deprioritizes previously seen repositories; double-tapping a card triggers haptic feedback and saves it straight to your Vault.
+- **One-Tap Card Translation**: Translate non-English summaries and descriptions directly from the card or detail screen while keeping code blocks untouched.
 
-### 📑 4. Markdown Documentation & README Inspector
-- **GitHub Flavored Markdown (GFM) Engine**: Renders complete project documentation with code syntax highlighting, responsive tables, callout blocks, and directory trees.
-- **DOMPurify Security Sanitization**: Every README is strictly sanitized through DOMPurify to neutralize script injection and malicious payloads in external repositories.
+### 4. The Living Vault, Widgets & Friends Co-Watch Rooms
+- **Vault Sub-Tabs (`Saved`, `History`, `Starred`, `Watch`, `Friends`)**: Organize bookmarks into custom **Vault Folders**, filter live by `#tag` or personal annotations, search recently viewed repos, sync GitHub stars, and generate Awesome Lists to Public Gists.
+- **On-Device App Scanner & Release Radar**: Scans installed Android packages to match them to open-source GitHub repositories, tracks new release tags in background every 6 hours via `WorkManager` (`VaultReleaseWorker`), and updates Home Screen Widgets (`TrendingWidgetProvider` and `VaultReleaseWidgetProvider`).
+- **Desktop Handoff Queue**: Queue mobile discoveries for your workstation to generate copyable/QR-shareable Bash & PowerShell `git clone` bundles and `mcp.json` configurations.
+- **Serverless Co-Watch Rooms via Random Room PIN**: Collaborate on shared repo watchlists stored exclusively in GitHub Gists (`onegitvault-shared-room.json`). Auto-generates a **6-digit random numeric Room PIN** (`#482915` / `@handle#482915` + copyable room token), automatically links joining partners via Gist comments on sync, highlights multi-member consensus repos, and supports 1-tap saving to Vault.
 
-### 📦 5. Official Release Binaries Downloader
-- **Direct Asset Inspection**: Dedicated inspector tab to browse official GitHub release tags, version notes, and attached artifacts.
-- **One-Click Downloads**: Download executable binaries and release archives (`.exe`, `.zip`, `.tar.gz`, `.apk`) directly to your machine.
+### 5. AI Lab — MCP Builder & Red-Team Safety Evals
+- **MCP Ecosystem & Boilerplate Generator**: Browse Model Context Protocol servers (`database`, `hardware`, `crm`, `figma`, `fastmcp`) and generate ready-to-use `mcp.json`, Python, or TypeScript boilerplate.
+- **Deterministic Synthetic Safety Generator**: Build custom red-team suites (`prompt-injection`, `hallucination-trap`, `multilingual-bidi`, `format-boundary`, `tool-abuse`) for domains like RAG, Coding, Finance/Health, or Agents, with formula-injection neutralization and **JSONL / CSV / Promptfoo YAML** exports.
+- **Direct Endpoint Probing**: Test OpenAI-compatible or local LLM endpoints (SSRF-guarded host validation) right from your phone.
+
+### 6. Themes, Dev DNA & Auth
+- **Obsidian Slate & Dusk Coral Design**: Calm Obsidian Slate dark theme (`#0E131B` -> `#171F2C` with Dusk Coral `#FD746C` and Soft Amber `#FF9A5A` accents), pure **AMOLED** (`#000000`), Light mode, and optional Material You **System Colors** toggle.
+- **Dev DNA**: Track daily discovery streaks and export high-DPI OLED social share cards.
+- **Secure Auth & Auto-Update**: Sign in with a Classic PAT or **OAuth Device Flow** (stored encrypted via Android Keystore AES-256-GCM in `SecurePrefs`), plus automatic launch update badge detection in the top search bar.
 
 ---
 
-## 🏗️ Architecture & Technology Stack
+## Windows Desktop Observatory (`v2.3.0` — Electron + React + TypeScript)
 
-OneGitVault is engineered as a unified dual-platform ecosystem: an ultra-responsive native **Android Mobile Companion** paired with a heavy-duty **Windows Desktop Workstation Observatory**.
+For desktop workstations, OneGitVault provides a frameless, high-throughput multi-column GitHub command center.
+
+### Visual Preview
+
+<p align="center">
+  <img src="assets/screenshots/01-dashboard-4col.png" alt="Desktop Multi-Column Dashboard" width="48%" />
+  <img src="assets/screenshots/09-readme-inspector.png" alt="Desktop README & Releases Inspector" width="48%" />
+</p>
+<p align="center">
+  <img src="assets/screenshots/02-search-flyout.png" alt="Ctrl+K Search Flyout" width="48%" />
+  <img src="assets/screenshots/04-trending-modal.png" alt="In-App Trending Explorer" width="48%" />
+</p>
+
+### Desktop Highlights
+- **Frameless Window & Command Search (`Ctrl+K` / `Cmd+K`)**: Custom `TitleBar` with window controls, global command search flyout, quick topic tags, `@user` / `owner/repo` lookup, and `Esc` dismissal.
+- **Multi-Column Streaming & Filtering**: Responsive grid/list cards with language filters, star threshold presets (`0+` to `100,000+`), sort controls, 1-click `git clone` copy, and infinite scroll pagination.
+- **In-App Trending Explorer**: Daily, Weekly, and Monthly GitHub Trending view with language filters and state-preserving navigation back from repo details.
+- **GFM Markdown + DOMPurify README Inspector & Translation**: Renders full repository documentation safely with `marked` + `DOMPurify`, interactive Releases asset browser (download `.exe`, `.zip`, `.tar.gz`, `.apk`), and parallel English README translation (`translateService.ts`).
+- **Desktop Vault, Starred Sync & Shared Rooms**: Local bookmarks + secret Gist backup (`onegitvault-bookmarks.json`), live Starred viewer, and Shared Rooms (`onegitvault-shared-room.json`).
+- **AI Lab Workstation View**: Full-screen MCP server discovery, MCP blueprint generator, synthetic red-team generator (JSONL / CSV / Promptfoo YAML), and live local/remote endpoint prober (e.g., Ollama on `http://localhost:11434`).
+- **5 Pluggable Themes + Silent Upgrades**: Dynamic theme engine (`Prometheus Dark`, `GitHub Dark`, `Ambient Twilight`, `GitHub Light`, `Sand Light`) with OS `prefers-color-scheme` sync, Windows **Git Credential Manager** auto-token lookup (`git credential fill`), and silent **Inno Setup** background updater (`/VERYSILENT /FORCECLOSEAPPLICATIONS`).
+
+---
+
+## Architecture & Repository Layout
 
 ```text
 OneGitVault/
-├── android/                 # Android Native Companion 
-│   ├── android/app/src/     # Native Android App (Jetpack Compose, Kotlin 2.0+)
-│   │   ├── java/.../app/    # Activities, ViewModels, UI Screens, Background Workers
-│   │   └── res/layout/      # AppWidgetProvider RemoteViews Layouts
-│   └── rust-core/           # Rust Native Engine (JNI, Protobuf)
-│       ├── src/             # GitHub API, AI Lab MCP generation, Markdown Parsing, Security
-│       └── proto/           # Protobuf definitions for Android <-> Rust JNI bridge
-├── electron/                # Desktop Shell (IPC, Window Lifecycle, Silent Updater)
-│   ├── main.js              # Main Process: Window lifecycle, native menu, shell IPC
-│   └── preload.js           # Preload Bridge: Context-isolated electronAPI bridge
-├── src/                     # Desktop React + Tailwind Architecture
-│   ├── components/          # TitleBar, CategoryNav, FilterBar, ProjectCard, Modals
-│   ├── hooks/               # useRepositories, useBookmarks, useGitHubStars
-│   └── services/            # githubApi, rateLimit, gistSync, updateService
-└── SETUP_ANDROID.md         # Comprehensive Android Build & Run Guide
+├── android/
+│   ├── android/                         # Android Kotlin + Jetpack Compose app (AGP 8.13, Kotlin 2.0.21, API 24–35)
+│   │   ├── app/src/main/java/io/onegitvault/app/
+│   │   │   ├── MainActivity.kt          # Root Pager, SearchTopBar pill, FloatingBottomNav
+│   │   │   ├── data/                    # ApkInstaller, Models, SecurePrefs, ShareHelper, VaultUtils, QrCodeUtil
+│   │   │   ├── rust/                    # RustCore JNI & NativeRepository cache/bridge layer
+│   │   │   ├── ui/                      # MainViewModel, Theme, components (Markdown, Shared, VaultDialogs), screens
+│   │   │   └── *WidgetProvider / Worker # Trending & Vault Release widgets + 6h WorkManager radar
+│   │   └── app/src/main/jniLibs/        # Compiled libonegitvault_core.so (arm64-v8a, armeabi-v7a, x86_64)
+│   └── rust-core/                       # Native Rust engine (Edition 2021, ureq, prost Protobuf, jni)
+│       ├── proto/                       # JNI Protobuf message schemas
+│       └── src/                         # github_client, curated, shared_vault, ai_lab, readme_parser, habit, security
+├── electron/
+│   ├── main.cjs                         # Electron 33 Main Process: frameless window, Git Credential Manager, silent updater
+│   └── preload.cjs                      # Context-isolated electronAPI bridge
+├── src/                                 # Windows Desktop React 18 + TypeScript 5 + Tailwind CSS 3 UI
+│   ├── components/                      # TitleBar, SideNav, ProjectCard, RepoDetailView, TrendingView, VaultView, AiLabView, SettingsView
+│   ├── context/ThemeContext.tsx         # Dynamic theme provider
+│   ├── data/curatedProjects.ts          # Curated categories & offline resilience snapshots
+│   ├── hooks/                           # useRepositories, useBookmarks, useGitHubStars
+│   ├── services/                        # githubApi, aiLabEngine, gistSync, sharedVault, rateLimit, translateService, updateService
+│   └── themes/                          # Prometheus Dark, GitHub Dark, Ambient Twilight, GitHub Light, Sand Light
+├── assets/                              # App icons & desktop screenshots
+├── OneGitVault.iss                      # Windows Inno Setup installer definition
+├── SETUP_ANDROID.md                     # Detailed Android toolchain & build guide
+└── LICENSE                              # PolyForm Noncommercial License 1.0.0
 ```
 
-### 📱 Android Mobile Tech Stack (Mobile Companion)
-- **Frontend Architecture**: **Jetpack Compose** (Material 3) with **Kotlin 2.0+**
-- **Concurrency & State**: Kotlin Coroutines & Flow (`StateFlow` / `SharedFlow`)
-- **Native Rust Core (JNI)**: **Rust (Edition 2021)** engine powering backend APIs, GitHub crawling, Markdown translation, and AI Lab tasks.
-- **JNI Communication**: Migrated to **Protobuf (`prost`)** for zero-copy byte array serialization, drastically reducing JNI overhead.
-- **Android Native Services**: `AppWidgetProvider` for home screen widgets and `WorkManager` for background Release Radar scanning.
-- **Visual Card Export Engine**: Canvas/Bitmap-based rendering engine for generating pure OLED social cards.
-
-### 🖥️ Desktop Application Tech Stack (Windows)
-- **Runtime & Desktop Shell**: **Electron 31** (Node.js 20 LTS + Chromium)
-- **Frontend Architecture**: **React 18** with **TypeScript 5**
-- **Styling & Design System**: **Tailwind CSS 3** with custom GitHub Dark / Light high-contrast tokens
-- **Build System & Bundler**: **Vite 5** (Lightning-fast HMR and tree-shaken production bundles)
-- **Packaging & Distribution**: **electron-builder** with **Inno Setup 6** (Generates production `.exe` installer with `/VERYSILENT` automated background upgrade support).
+### Tech Stack Summary
+- **Android Mobile:** Kotlin `2.0.21`, Jetpack Compose (Material 3), Coroutines & `StateFlow`, `WorkManager`, Coil, Protobuf (`prost` `0.14.6`), Rust Edition 2021 (`ureq`, `serde`, `jni`) cross-compiled with `cargo-ndk`.
+- **Windows Desktop:** Electron `33.2.1`, React `18.3`, TypeScript `5.6`, Vite `5.4`, Tailwind CSS `3.4`, `marked` + `dompurify`, `electron-builder` + Inno Setup 6.
 
 ---
 
-## 🚀 Quick Setup & Installation
+## Development & Building from Source
 
-### Option 1: Android Native APK (Recommended for Mobile)
-1. Download **`OneGitVault-Android-3.0.1.apk`** from [GitHub Releases](https://github.com/VKaddala/OneGitVault/releases/latest).
-2. Install the `.apk` on any device running **Android 8.0 or higher**.
-3. Add the **Trending Repo** or **Vault Release Tracker** widget to your home screen!
-
-### Option 2: Windows Installer (Recommended for Desktop)
-1. Download **`OneGitVault-Setup-2.3.0.exe`** from [GitHub Releases](https://github.com/VKaddala/OneGitVault/releases/tag/v2.3.0).
-2. Run the setup wizard to install with automatic desktop shortcuts.
-
-### Option 3: Run from Source (Development)
+### 1. Clone the Repository
 ```bash
-# Clone the repository
 git clone https://github.com/VKaddala/OneGitVault.git
 cd OneGitVault
+```
 
-# Install Desktop Dependencies & Run
+### 2. Run & Package Windows Desktop
+Requires **Node.js 18+ / 20+ LTS**.
+```bash
 npm install
-npm start
+npm start          # Build & launch Electron desktop app locally
+npm run dev        # Run Vite frontend dev server
+npm run installer  # Package Windows x64 installer (electron-builder)
+```
 
-# Build & Run Android Companion
-# Open the /android/android project in Android Studio (Ladybug or higher)
-# Ensure NDK & Rust are installed for JNI compilation.
+### 3. Test & Build Android Native (Rust + Kotlin)
+See [SETUP_ANDROID.md](SETUP_ANDROID.md) for full SDK/NDK setup. Requires **JDK 17**, **Android SDK (API 35)**, **Android NDK**, **Rust**, and **`cargo-ndk`**.
+```powershell
+# 1. Run Rust tests & build native .so libraries into jniLibs
+cd android/rust-core
+cargo test
+cargo ndk -t arm64-v8a -t armeabi-v7a -t x86_64 -o ..\android\app\src\main\jniLibs build --release
+
+# 2. Run Android unit tests, lint, and build release APK
+cd ../android
+.\gradlew.bat testDebugUnitTest lintDebug assembleRelease
 ```
 
 ---
 
-## 🔑 GitHub Personal Access Token (Optional)
+## GitHub Authentication & Rate Limits
 
-OneGitVault functions out-of-the-box with unauthenticated public API access (60 requests/hr). To unlock **5,000 requests/hour**, direct **Starring**, and **Cloud Gist Sync**:
+OneGitVault works immediately in **Guest Mode** (`60 req/hr` Core REST, `10 req/min` Search) and automatically uses zero-API-quota fallbacks (`github.com/{slug}/releases` HTML + `raw.githubusercontent.com/.../HEAD/README.md`) to conserve quota while browsing APKs and READMEs.
 
-1. Generate a [GitHub Personal Access Token (Classic)](https://github.com/settings/tokens/new?description=OneGitVault&scopes=public_repo,gist) with `public_repo` and `gist` scopes.
-2. In OneGitVault, tap the **Key / Token** icon in the header or drawer.
-3. Paste your token and save. Your token is stored securely in encrypted local storage and communicated strictly with official `api.github.com` endpoints.
+To unlock **5,000 requests/hour**, GitHub **Star/Watch sync**, **Vault Gist Cloud Sync**, and **Co-Watch Rooms**:
+1. Connect inside **Settings / Auth** via **OAuth Device Flow**, or generate a [GitHub Personal Access Token (Classic)](https://github.com/settings/tokens/new?description=OneGitVault&scopes=public_repo,gist) with `public_repo` and `gist` scopes.
+2. **Android** encrypts your token inside the Android Hardware Keystore (`AES-256-GCM`); **Windows Desktop** can also auto-detect credentials from your local Windows **Git Credential Manager** (`git credential fill`).
 
 ---
 
-## 📜 License
-Copyright (c) 2026 VKaddala.
+## License
 
-This project is licensed under the **PolyForm Noncommercial License 1.0.0** — see the [LICENSE](LICENSE) file for details.
+Copyright © 2026 **VKaddala**.  
+Licensed under the **[PolyForm Noncommercial License 1.0.0](LICENSE)**.
 
-- ✅ **Allowed**: Viewing the source code, opening issues/discussions, and using or modifying the code for personal, educational, or non-commercial purposes.
-- ❌ **Not Allowed**: Commercial use, monetization, or publishing compiled builds/clones on the Google Play Store or other app stores without explicit written permission from the author.
-
-Designed and engineered with passion for open source by [VKaddala](https://github.com/VKaddala).
+- **Permitted:** Inspecting, learning from, compiling, and modifying OneGitVault for personal, educational, or non-commercial use.
+- **Not Permitted:** Commercial exploitation, monetization, or redistributing compiled store clones without written permission from the author.

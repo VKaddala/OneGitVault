@@ -74,6 +74,11 @@ class NativeRepository(private val prefs: SecurePrefs) {
         val repo: Repository? = null,
     )
 
+    @Serializable
+    private data class EnrichApkWrapper(
+        val releases: Map<String, LatestRelease> = emptyMap(),
+    )
+
     private fun todayLocalKey(): String {
         val fmt = SimpleDateFormat("yyyy-MM-dd", Locale.US)
         return fmt.format(Date())
@@ -118,10 +123,76 @@ class NativeRepository(private val prefs: SecurePrefs) {
     fun trendingCacheKey(scope: String, period: String, language: String): String =
         "trending|$scope|$period|${language.trim().lowercase(Locale.ROOT)}"
 
+    fun verifiedApkCacheKey(
+        categoryId: String,
+        searchQuery: String,
+        sort: String,
+        language: String,
+    ): String = "verified_apk|$categoryId|${searchQuery.trim().lowercase(Locale.ROOT)}|$sort|${language.trim().lowercase(Locale.ROOT)}"
+
     fun aiLabCacheKey(kind: String, filter: String, searchQuery: String, sort: String): String =
         "ailab|$kind|$filter|${searchQuery.trim().lowercase(Locale.ROOT)}|$sort"
 
     fun peekCachedFeed(cacheKey: String): CachedFeedEntry? = prefs.loadFeedCache(cacheKey)
+
+    fun isFeedFresh(entry: CachedFeedEntry): Boolean = prefs.isFeedCacheFresh(entry)
+
+    suspend fun warmRustApkCacheFromDisk(): Int = withContext(Dispatchers.IO) {
+        val entries = prefs.loadApkCacheEntries()
+        if (entries.isEmpty()) return@withContext 0
+        val payload = buildJsonObject {
+            put("entries", codec.encodeToJsonElement(entries))
+        }.toString()
+        val res = RustJson.call<kotlinx.serialization.json.JsonObject>("warm_apk_release_cache", payload).getOrNull()
+        res?.get("loaded")?.toString()?.toIntOrNull() ?: 0
+    }
+
+    fun saveApkReleaseCacheFromRepos(repos: List<Repository>, negativeSlugs: List<String> = emptyList()) {
+        val nowMs = System.currentTimeMillis()
+        val entries = mutableListOf<DiskApkCacheEntry>()
+        repos.forEach { repo ->
+            val rel = repo.latestRelease
+            if (rel != null && (repo.hasApks || rel.assets.any { it.isApk })) {
+                entries.add(
+                    DiskApkCacheEntry(
+                        slug = repo.fullName.lowercase(),
+                        hasApk = true,
+                        cachedAtMs = nowMs,
+                        release = rel,
+                    )
+                )
+            }
+        }
+        negativeSlugs.forEach { slug ->
+            entries.add(DiskApkCacheEntry(slug = slug.lowercase(), hasApk = false, cachedAtMs = nowMs, release = null))
+        }
+        if (entries.isNotEmpty()) {
+            prefs.saveApkCacheEntries(entries, nowMs)
+        }
+    }
+
+    fun saveVerifiedApkFeedSnapshot(
+        categoryId: String,
+        searchQuery: String,
+        sort: String,
+        language: String,
+        repositories: List<Repository>,
+        totalCount: Long,
+        hasMore: Boolean,
+    ) {
+        if (repositories.isEmpty()) return
+        val key = verifiedApkCacheKey(categoryId, searchQuery, sort, language)
+        prefs.saveFeedCache(
+            key,
+            FetchRepositoriesResult(
+                repositories = repositories,
+                totalCount = totalCount,
+                hasMore = hasMore,
+                page = 1,
+                fromCache = false,
+            ),
+        )
+    }
 
     private suspend inline fun fetchWithDiskCache(
         diskCacheKey: String?,
@@ -193,6 +264,51 @@ class NativeRepository(private val prefs: SecurePrefs) {
         fetchWithDiskCache(diskKey, forceRefresh, if (isApkTab) "apks" else "global") {
             RustJson.call("github_fetch_repos", payload)
         }
+    }
+
+    suspend fun fetchVerifiedApkApps(
+        categoryId: String,
+        searchQuery: String,
+        sort: String,
+        language: String,
+        page: Int,
+        forceRefresh: Boolean = false,
+        maxVerify: Int = 10,
+    ): FetchRepositoriesResult = withContext(Dispatchers.IO) {
+        val diskKey = if (page == 1) {
+            verifiedApkCacheKey(categoryId, searchQuery, sort, language)
+        } else null
+        if (diskKey != null && !forceRefresh) {
+            val cached = prefs.loadFeedCache(diskKey)
+            if (cached != null && prefs.isFeedCacheFresh(cached) && cached.result.repositories.isNotEmpty()) {
+                return@withContext cached.result.copy(fromCache = true)
+            }
+        }
+        val payload = buildJsonObject {
+            put("category_id", categoryId)
+            put("search_query", searchQuery)
+            put("sort", sort)
+            put("language", language)
+            put("page", page)
+            put("max_verify", maxVerify)
+            put("force_refresh", forceRefresh)
+            put("token", prefs.getSecureToken())
+        }.toString()
+        val live = RustJson.call<FetchRepositoriesResult>("fetch_verified_apk_apps", payload).getOrNull()
+        if (live != null && live.repositories.isNotEmpty()) {
+            saveApkReleaseCacheFromRepos(live.repositories)
+            if (diskKey != null && !live.fromCache) {
+                prefs.saveFeedCache(diskKey, live)
+            }
+            return@withContext live
+        }
+        if (diskKey != null) {
+            val stale = prefs.loadFeedCache(diskKey)
+            if (stale != null && stale.result.repositories.isNotEmpty()) {
+                return@withContext stale.result.copy(fromCache = true)
+            }
+        }
+        live ?: FetchRepositoriesResult(repositories = emptyList(), hasMore = false)
     }
 
     suspend fun fetchTrending(
@@ -559,6 +675,30 @@ class NativeRepository(private val prefs: SecurePrefs) {
             val items = RustJson.call<ReleaseCheckWrapper>("check_vault_latest_releases", payload)
                 .getOrDefault(ReleaseCheckWrapper()).releases
             items.associate { it.full_name.lowercase() to (it.tag_name to it.has_apk) }
+        }
+
+    suspend fun enrichAndroidApkReleases(fullNames: List<String>): Map<String, LatestRelease> =
+        withContext(Dispatchers.IO) {
+            if (fullNames.isEmpty()) return@withContext emptyMap()
+            val payload = buildJsonObject {
+                put("full_names", codec.encodeToJsonElement(fullNames.take(30)))
+                put("token", prefs.getSecureToken())
+            }.toString()
+            val releases = RustJson.call<EnrichApkWrapper>("enrich_android_apks", payload)
+                .getOrDefault(EnrichApkWrapper())
+                .releases
+            if (releases.isNotEmpty()) {
+                val nowMs = System.currentTimeMillis()
+                val hitEntries = releases.entries.mapNotNull { (slug, rel) ->
+                    if (rel.assets.any { it.isApk }) {
+                        DiskApkCacheEntry(slug = slug.lowercase(), hasApk = true, cachedAtMs = nowMs, release = rel)
+                    } else null
+                }
+                if (hitEntries.isNotEmpty()) {
+                    prefs.saveApkCacheEntries(hitEntries, nowMs)
+                }
+            }
+            releases
         }
 
     suspend fun translateMarkdown(markdown: String): Pair<String, Boolean> = withContext(Dispatchers.IO) {

@@ -45,6 +45,10 @@ class SecurePrefs(private val context: Context) {
         context.getSharedPreferences(PREFS_DETAIL_CACHE, Context.MODE_PRIVATE)
     }
 
+    private val apkCachePrefs by lazy {
+        context.getSharedPreferences(PREFS_APK_CACHE, Context.MODE_PRIVATE)
+    }
+
     // ─── Encrypted GitHub PAT (100% compatible with prior Java MainActivity keystore format) ───
     fun saveSecureToken(token: String?): Boolean {
         return try {
@@ -167,6 +171,9 @@ class SecurePrefs(private val context: Context) {
     fun loadHistory(): List<Repository> = loadJson(KEY_HISTORY, emptyList())
     fun saveHistory(list: List<Repository>) = saveJson(KEY_HISTORY, list.take(30))
 
+    fun loadSearchHistory(): List<String> = loadJson(KEY_SEARCH_HISTORY, emptyList())
+    fun saveSearchHistory(list: List<String>) = saveJson(KEY_SEARCH_HISTORY, list.take(12))
+
     fun loadTabFilters(): PersistedTabFilters = loadJson(KEY_TAB_FILTERS, PersistedTabFilters())
     fun saveTabFilters(filters: PersistedTabFilters) = saveJson(KEY_TAB_FILTERS, filters)
 
@@ -239,6 +246,68 @@ class SecurePrefs(private val context: Context) {
     fun clearFeedCache() {
         feedPrefs.edit().clear().apply()
         detailPrefs.edit().clear().apply()
+        apkCachePrefs.edit().clear().apply()
+    }
+
+    fun loadApkCacheEntries(nowMs: Long = System.currentTimeMillis()): List<DiskApkCacheEntry> {
+        val expiredKeys = mutableListOf<String>()
+        val valid = mutableListOf<DiskApkCacheEntry>()
+        apkCachePrefs.all.forEach { (k, v) ->
+            val raw = v as? String ?: return@forEach
+            val entry = runCatching { json.decodeFromString<DiskApkCacheEntry>(raw) }.getOrNull()
+            if (entry == null || entry.slug.isBlank()) {
+                expiredKeys.add(k)
+            } else {
+                val ttl = if (entry.hasApk) APK_CACHE_TTL_MS else NON_APK_CACHE_TTL_MS
+                val age = nowMs - entry.cachedAtMs
+                if (entry.cachedAtMs > 0L && age in 0L..ttl) {
+                    valid.add(entry)
+                } else {
+                    expiredKeys.add(k)
+                }
+            }
+        }
+        if (expiredKeys.isNotEmpty()) {
+            val ed = apkCachePrefs.edit()
+            expiredKeys.forEach { ed.remove(it) }
+            ed.apply()
+        }
+        return valid.sortedByDescending { it.cachedAtMs }.take(MAX_APK_CACHE_ENTRIES)
+    }
+
+    fun saveApkCacheEntries(entries: List<DiskApkCacheEntry>, nowMs: Long = System.currentTimeMillis()) {
+        if (entries.isEmpty()) return
+        runCatching {
+            val ed = apkCachePrefs.edit()
+            val existing = apkCachePrefs.all
+            var projectedCount = existing.size
+            entries.forEach { item ->
+                val cleanSlug = item.slug.trim().lowercase()
+                if (cleanSlug.contains('/')) {
+                    val sKey = storageKeyFor("apk:$cleanSlug")
+                    if (!existing.containsKey(sKey)) projectedCount++
+                    val normalized = item.copy(
+                        slug = cleanSlug,
+                        cachedAtMs = if (item.cachedAtMs > 0L) item.cachedAtMs else nowMs,
+                    )
+                    ed.putString(sKey, json.encodeToString(normalized))
+                }
+            }
+            if (projectedCount > MAX_APK_CACHE_ENTRIES) {
+                val overflow = (projectedCount - MAX_APK_CACHE_ENTRIES).coerceAtLeast(1)
+                existing.entries
+                    .mapNotNull { (k, v) ->
+                        val ts = (v as? String)?.let {
+                            runCatching { json.decodeFromString<DiskApkCacheEntry>(it).cachedAtMs }.getOrNull()
+                        } ?: 0L
+                        k to ts
+                    }
+                    .sortedBy { it.second }
+                    .take(overflow)
+                    .forEach { ed.remove(it.first) }
+            }
+            ed.apply()
+        }
     }
 
     fun loadRecentDetailCache(fullName: String): CachedDetailEntry? {
@@ -352,6 +421,7 @@ class SecurePrefs(private val context: Context) {
         private const val KEY_OAUTH_CLIENT_ID = "oauth_client_id_v1"
         private const val KEY_USER_PROFILE = "cached_user_v1"
         private const val KEY_HISTORY = "view_history_v1"
+        private const val KEY_SEARCH_HISTORY = "search_history_v1"
         private const val KEY_TAB_FILTERS = "tab_filters_v1"
 
         const val PREFS_OFFLINE_CACHE = "ogv_offline_snapshots"
@@ -364,6 +434,11 @@ class SecurePrefs(private val context: Context) {
         const val PREFS_DETAIL_CACHE = "ogv_detail_cache_v1"
         private const val MAX_DETAIL_CACHE_ENTRIES = 18
         const val DETAIL_CACHE_FRESH_TTL_MS = 20L * 60L * 1000L
+
+        const val PREFS_APK_CACHE = "ogv_apk_release_cache_v1"
+        private const val MAX_APK_CACHE_ENTRIES = 250
+        const val APK_CACHE_TTL_MS = 6L * 60L * 60L * 1000L
+        const val NON_APK_CACHE_TTL_MS = 12L * 60L * 60L * 1000L
 
         const val PREFS_WIDGET = "ogv_widget_prefs"
         const val KEY_WIDGET_TRENDING = "widget_trending_json"

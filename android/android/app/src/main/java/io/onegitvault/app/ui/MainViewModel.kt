@@ -33,7 +33,8 @@ data class MainUiState(
     val compactCards: Boolean = false,
     val meta: AppMetaBundle = AppMetaBundle(),
 
-    // ─── Discover Tab ───
+    // ─── Discover / Main Page (Explore: Android, Global & Trending) ───
+    val discoverMode: String = "apk",       // "apk" | "global" | "trending"
     val isApkScope: Boolean = true,
     val discoverCategory: String = "android-apks",
     val discoverSort: String = "stars",
@@ -48,8 +49,22 @@ data class MainUiState(
     val discoverLoading: Boolean = false,
     val discoverLoadingMore: Boolean = false,
     val discoverIsCached: Boolean = false,
+    val searchHistory: List<String> = emptyList(),
 
-    // ─── Trending Tab ───
+    // ─── Dedicated Android APK Store Tab ───
+    val androidCategory: String = "android-apks",
+    val androidSort: String = "stars",
+    val androidLanguage: String = "",
+    val androidSearchQuery: String = "",
+    val androidRepos: List<Repository> = emptyList(),
+    val androidPage: Int = 1,
+    val androidHasMore: Boolean = true,
+    val androidLoading: Boolean = false,
+    val androidLoadingMore: Boolean = false,
+    val androidEnrichingApks: Boolean = false,
+    val androidOnlyReadyApks: Boolean = false,
+
+    // ─── Trending (Unified into Main Page "Trending" filter) ───
     val trendingScope: String = "apk",
     val trendingPeriod: String = "daily",
     val trendingLanguage: String = "",
@@ -228,15 +243,30 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     private fun initialUiStateFromFilters(): MainUiState {
         val f = prefs.loadTabFilters()
-        val tab = MainTab.entries.find { it.name == f.activeTab } ?: MainTab.DISCOVER
+        val wasLegacyTrending = f.activeTab.equals("TRENDING", ignoreCase = true)
+        val tab = if (wasLegacyTrending) {
+            MainTab.DISCOVER
+        } else {
+            MainTab.entries.find { it.name == f.activeTab } ?: MainTab.DISCOVER
+        }
+        val mode = when {
+            wasLegacyTrending -> "trending"
+            f.discoverMode in listOf("apk", "global", "trending") -> f.discoverMode
+            f.isApkScope -> "apk"
+            else -> "global"
+        }
         return MainUiState(
             activeTab = tab,
-            isApkScope = f.isApkScope,
+            discoverMode = mode,
+            isApkScope = mode == "apk" || (mode == "global" && f.isApkScope),
             discoverCategory = f.discoverCategory,
             discoverSort = f.discoverSort,
             discoverPeriod = f.discoverPeriod,
             discoverMinStars = f.discoverMinStars,
             discoverLanguage = f.discoverLanguage,
+            androidCategory = f.androidCategory,
+            androidSort = f.androidSort,
+            androidLanguage = f.androidLanguage,
             trendingScope = f.trendingScope,
             trendingPeriod = f.trendingPeriod,
             trendingLanguage = f.trendingLanguage,
@@ -255,12 +285,16 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         prefs.saveTabFilters(
             PersistedTabFilters(
                 activeTab = st.activeTab.name,
+                discoverMode = st.discoverMode,
                 isApkScope = st.isApkScope,
                 discoverCategory = st.discoverCategory,
                 discoverSort = st.discoverSort,
                 discoverPeriod = st.discoverPeriod,
                 discoverMinStars = st.discoverMinStars,
                 discoverLanguage = st.discoverLanguage,
+                androidCategory = st.androidCategory,
+                androidSort = st.androidSort,
+                androidLanguage = st.androidLanguage,
                 trendingScope = st.trendingScope,
                 trendingPeriod = st.trendingPeriod,
                 trendingLanguage = st.trendingLanguage,
@@ -281,6 +315,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     private var oauthPollJob: Job? = null
     private var discoverJob: Job? = null
+    private var androidJob: Job? = null
+    private var androidEnrichJob: Job? = null
     private var trendingJob: Job? = null
     private var spotlightJob: Job? = null
     private var aiLabJob: Job? = null
@@ -288,10 +324,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private var translateJob: Job? = null
     private var downloadJob: Job? = null
     private var spotlightTranslateJob: Job? = null
+    private var idlePrefetchJob: Job? = null
+    private var lastRoomSyncMs: Long = 0L
     private val inFlightSummarySlugs = mutableSetOf<String>()
     private val summarySemaphore = Semaphore(2)
 
     private var discoverHydratedLive = false
+    private var androidHydratedLive = false
     private var trendingHydratedLive = false
     private var spotlightHydratedLive = false
     private var mcpHydratedLive = false
@@ -317,6 +356,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         super.onCleared()
         oauthPollJob?.cancel()
         discoverJob?.cancel()
+        androidJob?.cancel()
+        androidEnrichJob?.cancel()
         trendingJob?.cancel()
         spotlightJob?.cancel()
         aiLabJob?.cancel()
@@ -324,6 +365,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         translateJob?.cancel()
         downloadJob?.cancel()
         spotlightTranslateJob?.cancel()
+        idlePrefetchJob?.cancel()
         inFlightSummarySlugs.clear()
     }
 
@@ -333,8 +375,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     private fun bootstrap() {
         viewModelScope.launch {
+            repo.warmRustApkCacheFromDisk()
             val savedBookmarks = prefs.loadBookmarks()
             val savedHistory = prefs.loadHistory()
+            val savedSearchHistory = prefs.loadSearchHistory()
             val savedFolders = prefs.loadFolders()
             val savedAnnotations = prefs.loadAnnotations()
             val savedRooms = prefs.loadSharedRooms()
@@ -375,6 +419,16 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             val instantDiscover = repo.peekCachedFeed(discoverKey)?.result?.repositories
                 ?.takeIf { it.isNotEmpty() }
                 ?: repo.getCuratedSnapshot(if (curState.isApkScope) "apks" else "global")
+            val androidKey = repo.verifiedApkCacheKey(
+                categoryId = curState.androidCategory,
+                searchQuery = curState.androidSearchQuery,
+                sort = curState.androidSort,
+                language = curState.androidLanguage,
+            )
+            val instantAndroid = repo.peekCachedFeed(androidKey)?.result?.repositories
+                ?.filter { ApkInstaller.filterCompatibleMobileApks(it.latestRelease?.assets.orEmpty()).isNotEmpty() }
+                ?.takeIf { it.isNotEmpty() }
+                ?: emptyList()
             val instantTrending = repo.peekCachedFeed(trendingKey)?.result?.repositories
                 ?.takeIf { it.isNotEmpty() }
                 ?: repo.getCuratedSnapshot(if (curState.trendingScope == "apk") "apks" else "global")
@@ -414,6 +468,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     compactCards = prefs.getCompactCards(),
                     meta = meta,
                     discoverRepos = instantDiscover,
+                    androidRepos = instantAndroid,
                     spotlightRepos = instantSpotlight,
                     trendingRepos = instantTrending,
                     mcpRepos = instantMcp,
@@ -422,6 +477,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     generatedSuite = initialSuite,
                     bookmarks = savedBookmarks,
                     viewHistory = savedHistory,
+                    searchHistory = savedSearchHistory,
                     folders = savedFolders,
                     selectedFolderId = validFolderId,
                     annotations = savedAnnotations,
@@ -438,24 +494,84 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 )
             }
 
-            // Hydrate ONLY the active visible tab (and hit disk cache if < 20 min old -> zero wasted requests!)
+            // Hydrate active visible tab immediately (silently via SWR if cards are already painted)
             when (_ui.value.activeTab) {
-                MainTab.DISCOVER -> loadDiscoverFeed(reset = true, forceRefresh = false)
-                MainTab.TRENDING -> loadTrendingFeed(forceRefresh = false)
-                MainTab.SPOTLIGHT -> loadSpotlightFeed(reset = true, forceRefresh = false)
-                MainTab.AI_LAB -> loadAiLabRepos(kind = _ui.value.aiLabSection, reset = true, forceRefresh = false)
+                MainTab.DISCOVER -> {
+                    if (_ui.value.discoverMode == "trending") {
+                        loadTrendingFeed(forceRefresh = false, silent = instantTrending.isNotEmpty())
+                    } else {
+                        loadDiscoverFeed(reset = true, forceRefresh = false, silent = instantDiscover.isNotEmpty())
+                    }
+                }
+                MainTab.ANDROID_APPS -> {
+                    loadAndroidAppsFeed(reset = true, forceRefresh = false, silent = instantAndroid.isNotEmpty())
+                }
+                MainTab.SPOTLIGHT -> {
+                    loadSpotlightFeed(reset = true, forceRefresh = false, silent = instantSpotlight.isNotEmpty())
+                }
+                MainTab.AI_LAB -> {
+                    val activeAiList = if (_ui.value.aiLabSection == "eval") instantEval else instantMcp
+                    loadAiLabRepos(
+                        kind = _ui.value.aiLabSection,
+                        reset = true,
+                        forceRefresh = false,
+                        silent = activeAiList.isNotEmpty(),
+                    )
+                }
                 MainTab.VAULT -> when (_ui.value.vaultSubTab) {
                     "starred" -> loadStarredRepos()
                     "watch" -> {
                         refreshReleaseRadar()
                         loadWatchedRepos()
                     }
+                    "friends" -> autoSyncSelectedRoomIfStale()
                 }
             }
             launch { checkUserStatus() }
             launch { refreshInstalledApps() }
             launch { runAppUpdateCheck(silent = true) }
             instantDiscover.firstOrNull()?.let { preloadSummary(it) }
+            launchIdleTabPrefetch()
+        }
+    }
+
+    private fun launchIdleTabPrefetch() {
+        idlePrefetchJob?.cancel()
+        idlePrefetchJob = viewModelScope.launch {
+            delay(1100)
+            val rl = _ui.value.rateLimit
+            val lowSearchQuota = !rl.isAuthenticated && rl.searchRemaining in 1L..2L
+            if (!lowSearchQuota && !discoverHydratedLive && _ui.value.discoverMode != "trending") {
+                loadDiscoverFeed(reset = true, forceRefresh = false, silent = true)
+                discoverJob?.join()
+                delay(250)
+            }
+            if (!lowSearchQuota && !androidHydratedLive) {
+                loadAndroidAppsFeed(reset = true, forceRefresh = false, silent = true)
+                androidJob?.join()
+                androidEnrichJob?.join()
+                delay(250)
+            }
+            if (!trendingHydratedLive) {
+                loadTrendingFeed(forceRefresh = false, silent = true)
+                trendingJob?.join()
+                delay(250)
+            }
+            if (!lowSearchQuota && !spotlightHydratedLive) {
+                loadSpotlightFeed(reset = true, forceRefresh = false, silent = true)
+                spotlightJob?.join()
+                _ui.value.spotlightRepos.take(2).forEach { preloadSummary(it) }
+                delay(250)
+            }
+            if (!lowSearchQuota && !mcpHydratedLive) {
+                loadAiLabRepos(kind = "mcp", reset = true, forceRefresh = false, silent = true)
+                aiLabJob?.join()
+                delay(250)
+            }
+            if (!lowSearchQuota && !evalHydratedLive) {
+                loadAiLabRepos(kind = "eval", reset = true, forceRefresh = false, silent = true)
+                aiLabJob?.join()
+            }
         }
     }
 
@@ -472,13 +588,31 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             _ui.update { it.copy(activeTab = tab) }
             persistTabFilters()
         }
+        val st = _ui.value
         when (tab) {
-            MainTab.DISCOVER -> if (!discoverHydratedLive) loadDiscoverFeed(reset = true, forceRefresh = false)
-            MainTab.TRENDING -> if (!trendingHydratedLive) loadTrendingFeed(forceRefresh = false)
-            MainTab.SPOTLIGHT -> if (!spotlightHydratedLive) loadSpotlightFeed(reset = true, forceRefresh = false)
-            MainTab.AI_LAB -> if (!mcpHydratedLive) loadAiLabRepos(kind = _ui.value.aiLabSection, reset = true, forceRefresh = false)
+            MainTab.DISCOVER -> {
+                if (st.discoverMode == "trending") {
+                    if (!trendingHydratedLive) loadTrendingFeed(forceRefresh = false, silent = st.trendingRepos.isNotEmpty())
+                } else if (!discoverHydratedLive) {
+                    loadDiscoverFeed(reset = true, forceRefresh = false, silent = st.discoverRepos.isNotEmpty())
+                }
+            }
+            MainTab.ANDROID_APPS -> if (!androidHydratedLive) {
+                loadAndroidAppsFeed(reset = true, forceRefresh = false, silent = st.androidRepos.isNotEmpty())
+            }
+            MainTab.SPOTLIGHT -> if (!spotlightHydratedLive) {
+                loadSpotlightFeed(reset = true, forceRefresh = false, silent = st.spotlightRepos.isNotEmpty())
+            }
+            MainTab.AI_LAB -> {
+                val needHydrate = if (st.aiLabSection == "eval") !evalHydratedLive else !mcpHydratedLive
+                val existingAi = if (st.aiLabSection == "eval") st.evalRepos else st.mcpRepos
+                if (needHydrate) {
+                    loadAiLabRepos(kind = st.aiLabSection, reset = true, forceRefresh = false, silent = existingAi.isNotEmpty())
+                }
+            }
             MainTab.VAULT -> {
-                if (_ui.value.vaultSubTab == "starred" && _ui.value.starredRepos.isEmpty()) loadStarredRepos()
+                if (st.vaultSubTab == "starred" && st.starredRepos.isEmpty()) loadStarredRepos()
+                if (st.vaultSubTab == "friends") autoSyncSelectedRoomIfStale()
             }
         }
     }
@@ -494,7 +628,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         when (targetTab?.lowercase()) {
             "vault" -> _ui.update { it.copy(activeTab = MainTab.VAULT) }
             "recent", "history" -> _ui.update { it.copy(activeTab = MainTab.VAULT, vaultSubTab = "recent") }
-            "trending" -> _ui.update { it.copy(activeTab = MainTab.TRENDING) }
+            "trending" -> setDiscoverMode("trending")
+            "android", "apps", "apks" -> _ui.update { it.copy(activeTab = MainTab.ANDROID_APPS) }
             "spotlight" -> _ui.update { it.copy(activeTab = MainTab.SPOTLIGHT) }
             "ai_lab", "ai-lab" -> _ui.update { it.copy(activeTab = MainTab.AI_LAB) }
             "discover" -> _ui.update { it.copy(activeTab = MainTab.DISCOVER) }
@@ -509,19 +644,36 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    // ─── Discover Actions ───
-    fun setDiscoverScope(isApk: Boolean) {
+    // ─── Discover Actions (Explore: Android, Global & Trending) ───
+    fun setDiscoverMode(mode: String) {
+        val normalized = when (mode) {
+            "global", "all" -> "global"
+            "trending" -> "trending"
+            else -> "apk"
+        }
+        val isApk = normalized == "apk"
         val defaultCat = if (isApk) "android-apks" else "all"
         _ui.update {
             it.copy(
+                activeTab = MainTab.DISCOVER,
+                discoverMode = normalized,
                 isApkScope = isApk,
-                discoverCategory = defaultCat,
+                discoverCategory = if (normalized == "trending") it.discoverCategory else defaultCat,
+                discoverSearchQuery = if (normalized == "trending") "" else it.discoverSearchQuery,
                 discoverPage = 1,
                 discoverHasMore = true,
             )
         }
         persistTabFilters()
-        loadDiscoverFeed(reset = true)
+        if (normalized == "trending") {
+            loadTrendingFeed(forceRefresh = false)
+        } else {
+            loadDiscoverFeed(reset = true)
+        }
+    }
+
+    fun setDiscoverScope(isApk: Boolean) {
+        setDiscoverMode(if (isApk) "apk" else "global")
     }
 
     fun setDiscoverCategory(categoryId: String) {
@@ -560,8 +712,30 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         _ui.update { it.copy(morningBriefDismissedToday = true) }
     }
 
+    fun removeSearchHistoryItem(query: String) {
+        val clean = query.trim()
+        val updated = _ui.value.searchHistory.filterNot { it.equals(clean, ignoreCase = true) }
+        prefs.saveSearchHistory(updated)
+        _ui.update { it.copy(searchHistory = updated) }
+    }
+
+    fun clearSearchHistory() {
+        prefs.saveSearchHistory(emptyList())
+        _ui.update { it.copy(searchHistory = emptyList()) }
+        showToast("Cleared search history")
+    }
+
+    private fun recordSearchHistory(query: String) {
+        val clean = query.trim()
+        if (clean.length < 2) return
+        val updated = (listOf(clean) + _ui.value.searchHistory.filterNot { it.equals(clean, ignoreCase = true) }).take(12)
+        prefs.saveSearchHistory(updated)
+        _ui.update { it.copy(searchHistory = updated) }
+    }
+
     fun setDiscoverSearch(query: String, navigateToDiscover: Boolean = true) {
         val clean = query.trim()
+        if (clean.isNotEmpty()) recordSearchHistory(clean)
         _ui.update {
             it.copy(
                 discoverSearchQuery = clean,
@@ -572,7 +746,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         loadDiscoverFeed(reset = true)
     }
 
-    fun loadDiscoverFeed(reset: Boolean, forceRefresh: Boolean = false) {
+    fun loadDiscoverFeed(reset: Boolean, forceRefresh: Boolean = false, silent: Boolean = false) {
         val cur = _ui.value
         val nextPage = if (reset) 1 else cur.discoverPage + 1
         if (!reset && (cur.discoverLoading || cur.discoverLoadingMore || !cur.discoverHasMore)) return
@@ -580,7 +754,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         if (reset) discoverJob?.cancel()
         discoverJob = viewModelScope.launch {
             _ui.update {
-                if (reset) it.copy(discoverLoading = true) else it.copy(discoverLoadingMore = true)
+                when {
+                    reset && (!silent || forceRefresh || it.discoverRepos.isEmpty()) -> it.copy(discoverLoading = true)
+                    !reset -> it.copy(discoverLoadingMore = true)
+                    else -> it
+                }
             }
             val result = repo.fetchRepositories(
                 categoryId = cur.discoverCategory,
@@ -610,6 +788,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     discoverIsCached = result.fromCache,
                 )
             }
+            if (reset && forceRefresh) {
+                when {
+                    result.isRateLimit -> showToast("GitHub rate limit reached — sign in for 5,000 req/hr or retry shortly")
+                    result.fromCache -> showToast("Offline/cached fallback shown — retry when connected")
+                    else -> showToast("Refreshed ${result.repositories.size} repositories from GitHub")
+                }
+            }
         }
     }
 
@@ -620,15 +805,178 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         loadTrendingFeed(forceRefresh = false)
     }
 
-    fun loadTrendingFeed(forceRefresh: Boolean = false) {
+    fun loadTrendingFeed(forceRefresh: Boolean = false, silent: Boolean = false) {
         val cur = _ui.value
         trendingJob?.cancel()
         trendingJob = viewModelScope.launch {
-            _ui.update { it.copy(trendingLoading = true) }
+            if (!silent || forceRefresh || cur.trendingRepos.isEmpty()) {
+                _ui.update { it.copy(trendingLoading = true) }
+            }
             val result = repo.fetchTrending(cur.trendingScope, cur.trendingPeriod, cur.trendingLanguage, forceRefresh = forceRefresh)
             trendingHydratedLive = true
             _ui.update { it.copy(trendingRepos = result.repositories, trendingLoading = false) }
             TrendingWidgetProvider.notifyWidgetDataChanged(appContext)
+        }
+    }
+
+    // ─── Dedicated Android APK Store Actions ───
+    fun setAndroidCategory(categoryId: String) {
+        _ui.update { it.copy(androidCategory = categoryId, androidPage = 1) }
+        persistTabFilters()
+        loadAndroidAppsFeed(reset = true)
+    }
+
+    fun setAndroidSort(sort: String) {
+        _ui.update { it.copy(androidSort = sort, androidPage = 1) }
+        persistTabFilters()
+        loadAndroidAppsFeed(reset = true)
+    }
+
+    fun setAndroidLanguage(language: String) {
+        _ui.update { it.copy(androidLanguage = language, androidPage = 1) }
+        persistTabFilters()
+        loadAndroidAppsFeed(reset = true)
+    }
+
+    fun toggleAndroidOnlyReadyApks() {
+        _ui.update { it.copy(androidOnlyReadyApks = !it.androidOnlyReadyApks) }
+    }
+
+    fun setAndroidSearch(query: String) {
+        val clean = query.trim()
+        if (clean.isNotEmpty()) recordSearchHistory(clean)
+        _ui.update {
+            it.copy(
+                androidSearchQuery = clean,
+                androidPage = 1,
+                androidHasMore = true,
+                activeTab = MainTab.ANDROID_APPS,
+            )
+        }
+        loadAndroidAppsFeed(reset = true)
+    }
+
+    fun loadAndroidAppsFeed(reset: Boolean, forceRefresh: Boolean = false, silent: Boolean = false) {
+        val cur = _ui.value
+        val nextPage = if (reset) 1 else cur.androidPage + 1
+        if (!reset && (cur.androidLoading || cur.androidLoadingMore || !cur.androidHasMore)) return
+
+        if (reset) {
+            androidJob?.cancel()
+            androidEnrichJob?.cancel()
+        }
+        androidJob = viewModelScope.launch {
+            _ui.update {
+                when {
+                    reset && (!silent || forceRefresh || it.androidRepos.isEmpty()) ->
+                        it.copy(androidLoading = true, androidEnrichingApks = false)
+                    !reset -> it.copy(androidLoadingMore = true, androidEnrichingApks = false)
+                    else -> it
+                }
+            }
+            val result = repo.fetchVerifiedApkApps(
+                categoryId = cur.androidCategory,
+                searchQuery = cur.androidSearchQuery,
+                sort = cur.androidSort,
+                language = cur.androidLanguage,
+                page = nextPage,
+                forceRefresh = forceRefresh,
+                maxVerify = if (reset) 10 else 12,
+            )
+            androidHydratedLive = true
+            val wave1Verified = result.repositories.mapNotNull { r ->
+                val apks = ApkInstaller.filterCompatibleMobileApks(r.latestRelease?.assets.orEmpty())
+                if (apks.isEmpty()) null else r.copy(hasApks = true, apkCount = apks.size)
+            }
+            val holdReplacementForWave2 =
+                reset && silent && !forceRefresh &&
+                result.pendingCandidates.isNotEmpty() &&
+                cur.androidRepos.isNotEmpty() &&
+                wave1Verified.size < cur.androidRepos.size
+
+            if (!holdReplacementForWave2) {
+                val merged = if (reset) {
+                    wave1Verified
+                } else {
+                    (cur.androidRepos + wave1Verified).distinctBy { it.id }
+                }
+                _ui.update {
+                    it.copy(
+                        androidRepos = merged,
+                        androidPage = nextPage,
+                        androidHasMore = result.hasMore,
+                        androidLoading = false,
+                        androidLoadingMore = false,
+                        androidEnrichingApks = false,
+                    )
+                }
+            } else {
+                _ui.update {
+                    it.copy(
+                        androidPage = nextPage,
+                        androidHasMore = result.hasMore,
+                        androidLoading = false,
+                        androidLoadingMore = false,
+                        androidEnrichingApks = false,
+                    )
+                }
+            }
+
+            if (result.pendingCandidates.isNotEmpty()) {
+                val pending = result.pendingCandidates
+                val snapCat = cur.androidCategory
+                val snapQuery = cur.androidSearchQuery
+                val snapSort = cur.androidSort
+                val snapLang = cur.androidLanguage
+                androidEnrichJob = viewModelScope.launch {
+                    val releaseMap = repo.enrichAndroidApkReleases(pending.map { it.fullName })
+                    val wave2Verified = pending.mapNotNull { cand ->
+                        val rel = releaseMap[cand.fullName.lowercase()] ?: return@mapNotNull null
+                        val apks = ApkInstaller.filterCompatibleMobileApks(rel.assets)
+                        if (apks.isEmpty()) null
+                        else cand.copy(hasApks = true, apkCount = apks.size, latestRelease = rel)
+                    }
+                    _ui.update { st ->
+                        if (st.androidCategory != snapCat || st.androidSearchQuery != snapQuery ||
+                            st.androidSort != snapSort || st.androidLanguage != snapLang
+                        ) {
+                            return@update st
+                        }
+                        val rawMerged = if (holdReplacementForWave2 || reset) {
+                            (wave1Verified + wave2Verified).distinctBy { it.id }
+                        } else {
+                            (st.androidRepos + wave2Verified).distinctBy { it.id }
+                        }
+                        val base = if (rawMerged.isEmpty() && silent && !forceRefresh && st.androidRepos.isNotEmpty()) {
+                            st.androidRepos
+                        } else {
+                            rawMerged
+                        }
+                        if (reset && wave2Verified.isNotEmpty()) {
+                            repo.saveVerifiedApkFeedSnapshot(
+                                categoryId = snapCat,
+                                searchQuery = snapQuery,
+                                sort = snapSort,
+                                language = snapLang,
+                                repositories = base,
+                                totalCount = result.totalCount.coerceAtLeast(base.size.toLong()),
+                                hasMore = result.hasMore,
+                            )
+                        }
+                        st.copy(
+                            androidRepos = base,
+                            androidEnrichingApks = false,
+                        )
+                    }
+                }
+            }
+
+            if (reset && forceRefresh) {
+                when {
+                    result.isRateLimit -> showToast("GitHub search limit reached — retry in a moment")
+                    else -> showToast("Loaded ${wave1Verified.size} verified APK apps")
+                }
+            }
         }
     }
 
@@ -658,13 +1006,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         loadSpotlightFeed(reset = true)
     }
 
-    fun loadSpotlightFeed(reset: Boolean, forceRefresh: Boolean = false) {
+    fun loadSpotlightFeed(reset: Boolean, forceRefresh: Boolean = false, silent: Boolean = false) {
         val cur = _ui.value
         if (!reset && (cur.spotlightLoading)) return
         val nextPage = if (reset) 1 else cur.spotlightPage + 1
         if (reset) spotlightJob?.cancel()
         spotlightJob = viewModelScope.launch {
-            _ui.update { it.copy(spotlightLoading = true) }
+            if (!silent || forceRefresh || cur.spotlightRepos.isEmpty()) {
+                _ui.update { it.copy(spotlightLoading = true) }
+            }
             val query = cur.spotlightKeyword.ifBlank {
                 cur.interests.firstOrNull() ?: "android"
             }
@@ -768,6 +1118,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         sort: String? = null,
         reset: Boolean = true,
         forceRefresh: Boolean = false,
+        silent: Boolean = false,
     ) {
         val cur = _ui.value
         val nextFilter = filter ?: if (kind == "mcp") cur.mcpFilter else cur.evalFilter
@@ -778,13 +1129,18 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         if (!reset && (cur.aiLabLoading || cur.aiLabLoadingMore || !curHasMore)) return
 
         val nextPage = if (reset) 1 else curPage + 1
+        val existingRepos = if (kind == "mcp") cur.mcpRepos else cur.evalRepos
         _ui.update {
             val base = if (kind == "mcp") {
                 it.copy(mcpFilter = nextFilter, aiLabSearch = nextSearch, aiLabSort = nextSort)
             } else {
                 it.copy(evalFilter = nextFilter, aiLabSearch = nextSearch, aiLabSort = nextSort)
             }
-            if (reset) base.copy(aiLabLoading = true) else base.copy(aiLabLoadingMore = true)
+            when {
+                reset && (!silent || forceRefresh || existingRepos.isEmpty()) -> base.copy(aiLabLoading = true)
+                !reset -> base.copy(aiLabLoadingMore = true)
+                else -> base
+            }
         }
         if (reset) persistTabFilters()
         if (reset) aiLabJob?.cancel()
@@ -947,7 +1303,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         if (isFreshCache) return
 
         detailJob = viewModelScope.launch {
-            val result = kotlinx.coroutines.withTimeoutOrNull(8000) {
+            val result = kotlinx.coroutines.withTimeoutOrNull(18_000L) {
                 repo.fetchRepoDetailBundle(repository, forceRefresh = forceRefresh)
             }
             if (result != null) {
@@ -969,10 +1325,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     _ui.update { st ->
                         if (st.detailRepo?.id != repository.id) st
                         else {
+                            val fallbackReleases = listOfNotNull(repository.latestRelease)
+                            val fallbackApks = repository.latestRelease?.assets?.filter { a -> a.isApk }.orEmpty()
                             val fallback = st.detailBundle ?: RepoDetailBundle(
                                 repo = repository,
                                 readmeMarkdown = repository.description.orEmpty(),
                                 summary = ReadmeSummary(headline = repository.description ?: "Repository overview"),
+                                releases = fallbackReleases,
+                                apkAssets = fallbackApks,
                             )
                             st.copy(detailBundle = fallback, detailLoading = false)
                         }
@@ -982,10 +1342,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 _ui.update { st ->
                     if (st.detailRepo?.id != repository.id) st
                     else {
+                        val fallbackReleases = listOfNotNull(repository.latestRelease)
+                        val fallbackApks = repository.latestRelease?.assets?.filter { a -> a.isApk }.orEmpty()
                         val fallback = st.detailBundle ?: RepoDetailBundle(
                             repo = repository,
                             readmeMarkdown = repository.description.orEmpty(),
                             summary = ReadmeSummary(headline = repository.description ?: "Repository overview"),
+                            releases = fallbackReleases,
+                            apkAssets = fallbackApks,
                         )
                         st.copy(detailBundle = fallback, detailLoading = false)
                     }
@@ -1185,6 +1549,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 refreshReleaseRadar()
                 loadWatchedRepos()
             }
+            "friends" -> autoSyncSelectedRoomIfStale()
         }
     }
 
@@ -1730,16 +2095,34 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             val merged = repo.mergeSharedRoom(room)
             _ui.update { it.copy(selectedRoomId = roomId, mergedRoomRepos = merged) }
+            if (room.myGistId != null || room.friendGistId != null || room.partners.isNotEmpty()) {
+                syncActiveSharedRoom(silent = true)
+            }
         }
     }
 
-    fun createSharedRoom(roomName: String) {
+    private fun autoSyncSelectedRoomIfStale() {
+        val now = System.currentTimeMillis()
+        if (now - lastRoomSyncMs < 20_000L) return
+        val cur = _ui.value
+        val active = cur.sharedRooms.find { it.id == cur.selectedRoomId } ?: cur.sharedRooms.firstOrNull()
+        if (active != null && (active.myGistId != null || active.friendGistId != null || active.partners.isNotEmpty())) {
+            syncActiveSharedRoom(silent = true)
+        } else if (cur.isSignedIn && cur.sharedRooms.isEmpty()) {
+            discoverSharedRoomsFromGists(silent = true)
+        }
+    }
+
+    fun createSharedRoom(roomName: String, roomPin: String = "", publicPin: Boolean = true) {
         val cleanName = roomName.trim().ifEmpty { "Dev Stack Watch" }
+        val cleanPin = roomPin.trim().trimStart('#').filter { it.isDigit() }.takeIf { it.length in 4..10 }
         val room = SharedVaultRoom(
             id = "room_${UUID.randomUUID().toString().take(8)}",
             roomName = cleanName,
             myLabel = _ui.value.user?.login ?: "You",
             createdAt = "",
+            roomPin = cleanPin,
+            publicPin = publicPin,
         )
         viewModelScope.launch {
             _ui.update { it.copy(sharedRoomLoading = true) }
@@ -1764,13 +2147,18 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val curRoom = _ui.value.sharedRooms.find { it.id == _ui.value.selectedRoomId } ?: return
         viewModelScope.launch {
             _ui.update { it.copy(sharedRoomLoading = true) }
-            val gid = VaultUtils.extractRoomCodeFromDeepLink(friendCode)?.let { extracted ->
-                RustJson.call<Map<String, String?>>("shared_room_parse_code", """{"input":${RustJson.codec.encodeToString(extracted)}}""")
-                    .getOrNull()?.get("gist_id")
-            } ?: RustJson.call<Map<String, String?>>("shared_room_parse_code", """{"input":${RustJson.codec.encodeToString(friendCode)}}""")
-                .getOrNull()?.get("gist_id")
+            val normalizedInput = VaultUtils.extractRoomCodeFromDeepLink(friendCode) ?: friendCode
+            val tokenJson = RustJson.codec.encodeToString(prefs.getSecureToken())
+            val inputJson = RustJson.codec.encodeToString(normalizedInput)
+            val resolvedRes = RustJson.call<Map<String, String?>>(
+                "shared_room_resolve_code",
+                """{"input":$inputJson,"token":$tokenJson}""",
+            )
+            val gid = resolvedRes.getOrNull()?.get("gist_id")
             if (gid.isNullOrBlank()) {
-                _ui.update { it.copy(sharedRoomLoading = false, sharedRoomStatus = "Invalid room code, QR link, or Gist URL.") }
+                val errMsg = resolvedRes.exceptionOrNull()?.message
+                    ?: "Could not resolve PIN or room code. Try 482915, @friend#482915, or room token."
+                _ui.update { it.copy(sharedRoomLoading = false, sharedRoomStatus = errMsg) }
                 return@launch
             }
             val basePartners = curRoom.partners.toMutableList()
@@ -1811,22 +2199,28 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun syncActiveSharedRoom() {
+    fun syncActiveSharedRoom(silent: Boolean = false) {
         val curRoom = _ui.value.sharedRooms.find { it.id == _ui.value.selectedRoomId } ?: return
+        lastRoomSyncMs = System.currentTimeMillis()
         viewModelScope.launch {
-            _ui.update { it.copy(sharedRoomLoading = true) }
+            if (!silent) _ui.update { it.copy(sharedRoomLoading = true) }
             val res = repo.syncSharedRoom(curRoom)
-            saveAndSelectRoom(res.room, res.message)
+            val status = res.warning ?: res.message
+            saveAndSelectRoom(res.room, if (silent && res.room == curRoom && _ui.value.sharedRoomStatus.isNotEmpty()) _ui.value.sharedRoomStatus else status)
         }
     }
 
-    fun discoverSharedRoomsFromGists() {
+    fun discoverSharedRoomsFromGists(silent: Boolean = false) {
         viewModelScope.launch {
-            _ui.update { it.copy(sharedRoomLoading = true) }
+            if (!silent) _ui.update { it.copy(sharedRoomLoading = true) }
             repo.discoverSharedRooms()
                 .onSuccess { discovered ->
                     if (discovered.isEmpty()) {
-                        _ui.update { it.copy(sharedRoomLoading = false, sharedRoomStatus = "No prior Shared Room Gists found on this GitHub account.") }
+                        if (!silent) {
+                            _ui.update { it.copy(sharedRoomLoading = false, sharedRoomStatus = "No prior Shared Room Gists found on this GitHub account.") }
+                        } else {
+                            _ui.update { it.copy(sharedRoomLoading = false) }
+                        }
                     } else {
                         val mergedList = (discovered + _ui.value.sharedRooms).distinctBy { it.id }
                         prefs.saveSharedRooms(mergedList)
@@ -1838,13 +2232,18 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                                 selectedRoomId = first.id,
                                 mergedRoomRepos = mergedItems,
                                 sharedRoomLoading = false,
-                                sharedRoomStatus = "Recovered ${discovered.size} room(s) from your Secret Gists.",
+                                sharedRoomStatus = "Loaded ${discovered.size} room(s) from your Secret Gists.",
                             )
                         }
                     }
                 }
                 .onFailure { err ->
-                    _ui.update { it.copy(sharedRoomLoading = false, sharedRoomStatus = err.message ?: "Discover failed") }
+                    _ui.update {
+                        it.copy(
+                            sharedRoomLoading = false,
+                            sharedRoomStatus = if (silent) it.sharedRoomStatus else (err.message ?: "Discover failed"),
+                        )
+                    }
                 }
         }
     }
@@ -1869,6 +2268,16 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         note: String = "",
         reaction: String? = null,
     ) {
+        addBatchToSharedRoom(listOf(repository), roomId, note, reaction)
+    }
+
+    fun addBatchToSharedRoom(
+        repositories: List<Repository>,
+        roomId: String? = null,
+        note: String = "",
+        reaction: String? = null,
+    ) {
+        if (repositories.isEmpty()) return
         viewModelScope.launch {
             var rooms = _ui.value.sharedRooms.toMutableList()
             val targetRoom = rooms.find { it.id == (roomId ?: _ui.value.selectedRoomId) }
@@ -1878,21 +2287,42 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     myLabel = _ui.value.user?.login ?: "You",
                 ).also { rooms.add(0, it) }
 
-            val newItem = SharedRoomRepoItem(
-                repo = repository,
-                addedBy = _ui.value.user?.login ?: "You",
-                addedAt = java.text.SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'", java.util.Locale.US).format(java.util.Date()),
-                note = note.trim().ifEmpty { null },
-                reaction = reaction?.trim()?.ifEmpty { null },
-            )
-            val nextItems = (listOf(newItem) + targetRoom.myItems).distinctBy { it.repo.fullName.lowercase() }
+            val nowStamp = java.text.SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'", java.util.Locale.US).format(java.util.Date())
+            val ownerHandle = _ui.value.user?.login ?: "You"
+            val newItems = repositories.map { repository ->
+                recordEngagement(repository, "cowatch")
+                SharedRoomRepoItem(
+                    repo = repository,
+                    addedBy = ownerHandle,
+                    addedAt = nowStamp,
+                    note = note.trim().ifEmpty { null },
+                    reaction = reaction?.trim()?.ifEmpty { null },
+                )
+            }
+            val nextItems = (newItems + targetRoom.myItems).distinctBy { it.repo.fullName.lowercase() }
             val updatedRoom = targetRoom.copy(myItems = nextItems)
-            recordEngagement(repository, "cowatch")
 
             _ui.update { it.copy(coWatchTargetRepo = null, sharedRoomLoading = true) }
             val res = repo.pushSharedRoom(updatedRoom)
-            saveAndSelectRoom(res.room, "Added ${repository.name} to ${res.room.roomName}")
+            val labelSummary = if (repositories.size == 1) repositories.first().name else "${repositories.size} repos"
+            val statusMsg = if (res.ok) {
+                "Added $labelSummary & synced with room friends!"
+            } else {
+                "Added $labelSummary locally — ${res.warning ?: res.message}"
+            }
+            saveAndSelectRoom(res.room, statusMsg)
+            showToast(if (res.ok) "Synced $labelSummary to ${res.room.roomName}" else statusMsg)
         }
+    }
+
+    fun saveAllRoomReposToVault() {
+        val roomRepos = _ui.value.mergedRoomRepos.map { it.repo }
+        if (roomRepos.isEmpty()) return
+        val before = _ui.value.bookmarks.size
+        val next = (roomRepos + _ui.value.bookmarks).distinctBy { it.id }
+        val added = next.size - before
+        persistBookmarksAndFolders(next, _ui.value.folders)
+        showToast(if (added > 0) "Saved $added new repo(s) to Vault" else "All room repos already in Vault")
     }
 
     fun removeRepoFromActiveRoom(fullName: String) {
@@ -1901,7 +2331,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             _ui.update { it.copy(sharedRoomLoading = true) }
             val res = repo.pushSharedRoom(updated)
-            saveAndSelectRoom(res.room, "Removed $fullName from your half")
+            val msg = if (res.ok) "Removed $fullName & synced room" else "Removed locally (${res.warning ?: res.message})"
+            saveAndSelectRoom(res.room, msg)
         }
     }
 
@@ -2061,7 +2492,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun checkUserStatus() {
+    fun checkUserStatus(showFeedback: Boolean = false) {
         viewModelScope.launch {
             val res = repo.fetchUserAndLimits()
             _ui.update {
@@ -2070,6 +2501,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     rateLimit = res.rateLimit,
                     isSignedIn = res.rateLimit.isAuthenticated,
                 )
+            }
+            if (showFeedback) {
+                showToast("GitHub quota synced: ${res.rateLimit.coreRemaining}/${res.rateLimit.coreLimit} REST · ${res.rateLimit.searchRemaining}/${res.rateLimit.searchLimit} Search")
             }
         }
     }

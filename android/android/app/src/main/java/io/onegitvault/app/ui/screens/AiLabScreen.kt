@@ -239,7 +239,7 @@ private fun AiLabRepoListSection(
             val info = listState.layoutInfo
             val lastVisible = info.visibleItemsInfo.lastOrNull()?.index ?: -1
             val total = info.totalItemsCount
-            hasMore && !loading && !loadingMore && repos.isNotEmpty() && total > 0 && lastVisible >= (total - 6).coerceAtLeast(0)
+            hasMore && !loading && !loadingMore && repos.isNotEmpty() && total > 0 && lastVisible >= (total / 2).coerceAtLeast(1)
         }
     }
     LaunchedEffect(shouldLoadMore) {

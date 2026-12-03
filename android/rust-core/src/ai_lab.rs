@@ -682,7 +682,7 @@ pub fn run_endpoint_stress_test(
         let mut req = agent
             .post(url)
             .set("Content-Type", "application/json")
-            .set("User-Agent", "OneGitVault-AI-Lab/3.0.1");
+            .set("User-Agent", "OneGitVault-AI-Lab/3.1.0");
         if !api_key.trim().is_empty() {
             req = req.set("Authorization", &format!("Bearer {}", api_key.trim()));
         }

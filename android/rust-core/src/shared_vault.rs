@@ -1,10 +1,17 @@
-use crate::github_client::{gist_request_json, sanitize_token};
+use crate::github_client::{gist_request_json, github_get_text, sanitize_token};
 use crate::models::{RepoLicense, RepoOwner, Repository};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::{SystemTime, UNIX_EPOCH};
 
 pub const SHARED_ROOM_GIST_FILENAME: &str = "onegitvault-shared-room.json";
 const ROOM_SCHEMA: &str = "onegitvault-shared-room/v1";
+static PIN_COUNTER: AtomicU64 = AtomicU64::new(1);
+
+fn default_true() -> bool {
+    true
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 #[serde(default)]
@@ -25,6 +32,14 @@ pub struct SharedRoomPartner {
     pub last_synced_at: Option<String>,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(default)]
+pub struct SharedRoomPartnerRef {
+    #[serde(alias = "gistId")]
+    pub gist_id: String,
+    pub label: String,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SharedRoomPayload {
     pub schema: String,
@@ -34,6 +49,12 @@ pub struct SharedRoomPayload {
     pub items: Vec<SharedRoomRepoItem>,
     pub partner_gist_id: Option<String>,
     pub partner_label: Option<String>,
+    #[serde(default)]
+    pub partners: Vec<SharedRoomPartnerRef>,
+    #[serde(default)]
+    pub room_pin: Option<String>,
+    #[serde(default = "default_true")]
+    pub public_pin: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
@@ -50,6 +71,9 @@ pub struct SharedVaultRoom {
     pub partners: Vec<SharedRoomPartner>,
     pub last_synced_at: Option<String>,
     pub created_at: String,
+    pub room_pin: Option<String>,
+    #[serde(default = "default_true")]
+    pub public_pin: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -117,6 +141,247 @@ pub fn parse_shared_room_code(raw: &str) -> Option<String> {
 
 pub fn format_shared_room_code(gist_id: &str) -> String {
     format!("ogv-room:v1:{gist_id}")
+}
+
+pub fn generate_random_room_pin() -> String {
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_nanos() as u64)
+        .unwrap_or(482_915);
+    let seq = PIN_COUNTER.fetch_add(1, Ordering::Relaxed);
+    let mixed = nanos ^ seq.wrapping_mul(6364136223846793005);
+    let pin_num = 100_000 + (mixed % 900_000);
+    format!("{pin_num:06}")
+}
+
+pub fn normalize_room_pin(raw: &str) -> Option<String> {
+    let digits = raw.trim().trim_start_matches('#').trim();
+    if (4..=10).contains(&digits.len()) && digits.bytes().all(|b| b.is_ascii_digit()) {
+        Some(digits.to_string())
+    } else {
+        None
+    }
+}
+
+pub fn parse_user_pin_input(raw: &str) -> Option<(Option<String>, String)> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    if let Some(pin) = normalize_room_pin(trimmed) {
+        return Some((None, pin));
+    }
+    if let Some((left, right)) = trimmed.split_once('#') {
+        let user = left.trim().trim_start_matches('@').trim();
+        let pin = normalize_room_pin(right)?;
+        if !user.is_empty() && !user.contains(' ') && user.len() <= 39 {
+            return Some((Some(user.to_string()), pin));
+        }
+    }
+    let parts: Vec<&str> = trimmed.split_whitespace().collect();
+    if parts.len() == 2 {
+        let user = parts[0].trim_start_matches('@').trim();
+        let pin = normalize_room_pin(parts[1])?;
+        if !user.is_empty() && user.len() <= 39 {
+            return Some((Some(user.to_string()), pin));
+        }
+    }
+    None
+}
+
+fn extract_pin_from_description(desc: &str) -> Option<String> {
+    let marker = "[OGV-PIN:";
+    let idx = desc.find(marker)?;
+    let rest = &desc[idx + marker.len()..];
+    let end = rest.find(']')?;
+    normalize_room_pin(&rest[..end])
+}
+
+fn gist_matches_room_pin(g: &serde_json::Value, pin: &str, token: &str) -> Option<String> {
+    let id = g.get("id").and_then(|v| v.as_str())?;
+    let desc = g.get("description").and_then(|v| v.as_str()).unwrap_or("");
+    let has_room_file = g
+        .get("files")
+        .and_then(|f| f.as_object())
+        .map(|obj| obj.contains_key(SHARED_ROOM_GIST_FILENAME))
+        .unwrap_or(false);
+    if extract_pin_from_description(desc).as_deref() == Some(pin) && has_room_file {
+        return Some(id.to_string());
+    }
+    if has_room_file {
+        if let Ok(payload) = pull_gist_room_payload(id, token) {
+            if payload.room_pin.as_deref() == Some(pin) {
+                return Some(id.to_string());
+            }
+        }
+    }
+    None
+}
+
+fn search_public_gist_by_pin(pin: &str, token: &str) -> Option<String> {
+    let url = format!("https://gist.github.com/search?q=%22OGV-PIN%3A{pin}%22");
+    let (status, html) = github_get_text(&url, "", "text/html").ok()?;
+    if !(200..300).contains(&status) {
+        return None;
+    }
+    let mut candidates = Vec::new();
+    let mut cursor = html.as_str();
+    while let Some(pos) = cursor.find("href=\"/") {
+        let rest = &cursor[pos + 7..];
+        let Some(end) = rest.find('"') else {
+            break;
+        };
+        let path = &rest[..end];
+        let segs: Vec<&str> = path.split('/').filter(|s| !s.is_empty()).collect();
+        if segs.len() == 2 && is_valid_gist_id(segs[1]) && !candidates.contains(&segs[1].to_string()) {
+            candidates.push(segs[1].to_string());
+            if candidates.len() >= 4 {
+                break;
+            }
+        }
+        cursor = &rest[end..];
+    }
+    for gid in candidates {
+        if let Ok(payload) = pull_gist_room_payload(&gid, token) {
+            if payload.room_pin.as_deref() == Some(pin) {
+                return Some(gid);
+            }
+        }
+    }
+    None
+}
+
+pub fn resolve_room_input_to_gist_id(raw: &str, token: &str) -> Result<String, String> {
+    if let Some(gid) = parse_shared_room_code(raw) {
+        return Ok(gid);
+    }
+    let clean = sanitize_token(token);
+    if let Some((maybe_user, pin)) = parse_user_pin_input(raw) {
+        if let Some(username) = maybe_user {
+            let url = format!(
+                "https://api.github.com/users/{}/gists?per_page=30",
+                crate::github_client::encode_q(&username)
+            );
+            let (status, val) = gist_request_json("GET", &url, None, &clean)?;
+            if (200..300).contains(&status) {
+                if let Some(arr) = val.as_array() {
+                    for g in arr.iter().take(20) {
+                        if let Some(gid) = gist_matches_room_pin(g, &pin, &clean) {
+                            return Ok(gid);
+                        }
+                    }
+                }
+            }
+            return Err(format!(
+                "Room #{pin} was not found in @{username}'s public Gists. Confirm Public Room Number is enabled or paste the full room code."
+            ));
+        }
+
+        // Pure numeric PIN: check signed-in user's own gists first, then GitHub public Gist search
+        if !clean.is_empty() {
+            if let Ok((status, val)) = gist_request_json("GET", "https://api.github.com/gists?per_page=30", None, &clean) {
+                if (200..300).contains(&status) {
+                    if let Some(arr) = val.as_array() {
+                        for g in arr.iter().take(20) {
+                            if let Some(gid) = gist_matches_room_pin(g, &pin, &clean) {
+                                return Ok(gid);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        if let Some(gid) = search_public_gist_by_pin(&pin, &clean) {
+            return Ok(gid);
+        }
+        return Err(format!(
+            "Room #{pin} wasn't found via quick PIN lookup yet. Enter @friend#{pin} or paste their room code."
+        ));
+    }
+
+    Err("Invalid Room PIN or code. Enter 6-digit PIN (e.g. 482915), @friend#482915, or room code.".into())
+}
+
+pub fn parse_all_room_codes_from_text(text: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    for raw_tok in text.split(|c: char| c.is_whitespace() || matches!(c, ',' | ';' | ')' | '(' | '"' | '\'' | '<' | '>')) {
+        let cleaned = raw_tok.trim_matches(|c: char| !c.is_ascii_alphanumeric() && c != ':' && c != '/' && c != '-' && c != '.');
+        if cleaned.is_empty() {
+            continue;
+        }
+        if let Some(id) = parse_shared_room_code(cleaned) {
+            if !out.contains(&id) {
+                out.push(id);
+            }
+        }
+    }
+    out
+}
+
+fn announce_join_via_gist_comment(host_gist_id: &str, my_gist_id: &str, my_label: &str, token: &str) {
+    let clean = sanitize_token(token);
+    if clean.is_empty() || host_gist_id.is_empty() || my_gist_id.is_empty() || host_gist_id == my_gist_id {
+        return;
+    }
+    let comments_url = format!("https://api.github.com/gists/{host_gist_id}/comments?per_page=30");
+    if let Ok((status, val)) = gist_request_json("GET", &comments_url, None, &clean) {
+        if (200..300).contains(&status) {
+            if let Some(arr) = val.as_array() {
+                let already_present = arr.iter().any(|c| {
+                    c.get("body")
+                        .and_then(|b| b.as_str())
+                        .map(|b| b.contains(my_gist_id))
+                        .unwrap_or(false)
+                });
+                if already_present {
+                    return;
+                }
+            }
+        }
+    }
+    let handle = if my_label.trim().is_empty() || my_label == "You" {
+        "friend".to_string()
+    } else {
+        my_label.trim().trim_start_matches('@').to_string()
+    };
+    let comment_body = serde_json::json!({
+        "body": format!("OneGitVault Co-Watch joined (@{handle}): ogv-room:v1:{my_gist_id}")
+    });
+    let post_url = format!("https://api.github.com/gists/{host_gist_id}/comments");
+    let _ = gist_request_json("POST", &post_url, Some(&comment_body), &clean);
+}
+
+fn discover_comment_partners(my_gist_id: &str, token: &str) -> Vec<(String, String)> {
+    let clean = sanitize_token(token);
+    if my_gist_id.trim().is_empty() {
+        return Vec::new();
+    }
+    let comments_url = format!("https://api.github.com/gists/{my_gist_id}/comments?per_page=50");
+    let Ok((status, val)) = gist_request_json("GET", &comments_url, None, &clean) else {
+        return Vec::new();
+    };
+    if !(200..300).contains(&status) {
+        return Vec::new();
+    }
+    let Some(arr) = val.as_array() else {
+        return Vec::new();
+    };
+    let mut found = Vec::new();
+    for c in arr {
+        let body = c.get("body").and_then(|v| v.as_str()).unwrap_or("");
+        let author = c
+            .get("user")
+            .and_then(|u| u.get("login"))
+            .and_then(|l| l.as_str())
+            .unwrap_or("Friend")
+            .to_string();
+        for gid in parse_all_room_codes_from_text(body) {
+            if gid != my_gist_id && !found.iter().any(|(existing, _)| existing == &gid) {
+                found.push((gid, author.clone()));
+            }
+        }
+    }
+    found
 }
 
 fn is_valid_slug_part(s: &str) -> bool {
@@ -477,6 +742,48 @@ pub fn pull_gist_room_payload(gist_id: &str, token: &str) -> Result<SharedRoomPa
         .or_else(|| parsed.get("partnerLabel"))
         .and_then(|v| v.as_str())
         .map(|s| s.to_string());
+    let parsed_partners: Vec<SharedRoomPartnerRef> = parsed
+        .get("partners")
+        .and_then(|v| v.as_array())
+        .map(|arr| {
+            arr.iter()
+                .filter_map(|p| {
+                    let raw_gid = p
+                        .get("gistId")
+                        .or_else(|| p.get("gist_id"))
+                        .and_then(|v| v.as_str())
+                        .and_then(parse_shared_room_code)?;
+                    let lbl = p
+                        .get("label")
+                        .and_then(|v| v.as_str())
+                        .unwrap_or("Friend")
+                        .trim()
+                        .to_string();
+                    Some(SharedRoomPartnerRef {
+                        gist_id: raw_gid,
+                        label: if lbl.is_empty() { "Friend".into() } else { lbl },
+                    })
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+
+    let desc_pin = val
+        .get("description")
+        .and_then(|v| v.as_str())
+        .and_then(extract_pin_from_description);
+    let room_pin = parsed
+        .get("roomPin")
+        .or_else(|| parsed.get("room_pin"))
+        .and_then(|v| v.as_str())
+        .and_then(normalize_room_pin)
+        .or(desc_pin);
+    let public_pin = parsed
+        .get("publicPin")
+        .or_else(|| parsed.get("public_pin"))
+        .and_then(|v| v.as_bool())
+        .or_else(|| val.get("public").and_then(|v| v.as_bool()))
+        .unwrap_or(true);
 
     Ok(SharedRoomPayload {
         schema: ROOM_SCHEMA.into(),
@@ -486,6 +793,9 @@ pub fn pull_gist_room_payload(gist_id: &str, token: &str) -> Result<SharedRoomPa
         items: sanitize_items(raw_items, &payload_owner),
         partner_gist_id,
         partner_label,
+        partners: parsed_partners,
+        room_pin,
+        public_pin,
     })
 }
 
@@ -501,7 +811,7 @@ pub fn push_my_room_half(
             room,
             message: "Connect your GitHub account first to publish your Shared Room code.".into(),
             share_code: None,
-            warning: Some("Sign in required for Secret Gist creation.".into()),
+            warning: Some("Sign in required for Shared Room creation.".into()),
         };
     }
 
@@ -510,6 +820,13 @@ pub fn push_my_room_half(
             room.my_label = profile.login;
         }
     }
+
+    let pin = room
+        .room_pin
+        .as_deref()
+        .and_then(normalize_room_pin)
+        .unwrap_or_else(generate_random_room_pin);
+    room.room_pin = Some(pin.clone());
 
     // Write camelCase + snake_case compatible payload so Desktop/PWA & Native interoperate 100%!
     let partner_refs: Vec<serde_json::Value> = room
@@ -521,6 +838,8 @@ pub fn push_my_room_half(
         "schema": ROOM_SCHEMA,
         "roomName": room.room_name,
         "ownerLogin": room.my_label,
+        "roomPin": pin,
+        "publicPin": room.public_pin,
         "updatedAt": now_iso,
         "items": room.my_items.iter().map(|it| serde_json::json!({
             "repo": it.repo,
@@ -533,13 +852,23 @@ pub fn push_my_room_half(
         "partnerLabel": room.friend_label,
         "partners": partner_refs,
     });
+    let file_content = serde_json::to_string_pretty(&payload_json).unwrap_or_default();
+    let description = format!("Shared Watch Room — {} [OGV-PIN:{pin}] (OGV-Collab)", room.room_name);
 
-    let body = serde_json::json!({
-        "description": format!("Shared Watch Room — {} (OGV-Collab)", room.room_name),
-        "public": false,
+    let patch_body = serde_json::json!({
+        "description": description,
         "files": {
             SHARED_ROOM_GIST_FILENAME: {
-                "content": serde_json::to_string_pretty(&payload_json).unwrap_or_default()
+                "content": file_content
+            }
+        }
+    });
+    let body = serde_json::json!({
+        "description": description,
+        "public": room.public_pin,
+        "files": {
+            SHARED_ROOM_GIST_FILENAME: {
+                "content": file_content
             }
         }
     });
@@ -548,11 +877,20 @@ pub fn push_my_room_half(
         match gist_request_json(
             "PATCH",
             &format!("https://api.github.com/gists/{existing_id}"),
-            Some(&body),
+            Some(&patch_body),
             &clean,
         ) {
             Ok((status, _)) if (200..300).contains(&status) => {
                 room.last_synced_at = Some(now_iso.into());
+                for host_id in room
+                    .partners
+                    .iter()
+                    .map(|p| p.gist_id.as_str())
+                    .chain(room.friend_gist_id.as_deref())
+                    .take(3)
+                {
+                    announce_join_via_gist_comment(host_id, &existing_id, &room.my_label, &clean);
+                }
                 return SharedSyncResult {
                     ok: true,
                     message: format!("Published {} repos to your Shared Room Gist.", room.my_items.len()),
@@ -592,9 +930,20 @@ pub fn push_my_room_half(
                 .to_string();
             room.my_gist_id = Some(new_id.clone());
             room.last_synced_at = Some(now_iso.into());
+            if !new_id.is_empty() {
+                for host_id in room
+                    .partners
+                    .iter()
+                    .map(|p| p.gist_id.as_str())
+                    .chain(room.friend_gist_id.as_deref())
+                    .take(3)
+                {
+                    announce_join_via_gist_comment(host_id, &new_id, &room.my_label, &clean);
+                }
+            }
             SharedSyncResult {
                 ok: true,
-                message: "Created unlisted Secret Gist room! Share your code with a friend.".into(),
+                message: format!("Created Watch Room! PIN #{} — share with a friend.", pin),
                 share_code: if new_id.is_empty() {
                     None
                 } else {
@@ -644,8 +993,27 @@ pub fn sync_shared_room(
         }
     }
 
+    // Auto-discover any friends who joined our room via Gist comments (1-code magic join!)
+    if let Some(my_gid) = room.my_gist_id.clone() {
+        for (comment_gid, comment_author) in discover_comment_partners(&my_gid, token) {
+            if !room.partners.iter().any(|p| p.gist_id == comment_gid) {
+                room.partners.push(SharedRoomPartner {
+                    gist_id: comment_gid,
+                    label: comment_author,
+                    items: Vec::new(),
+                    last_synced_at: None,
+                });
+            }
+        }
+    }
+
+    let my_gid_ref = room.my_gist_id.as_deref().unwrap_or("").to_string();
     let mut refreshed_partners = Vec::with_capacity(room.partners.len());
+    let mut discovered_peer_refs: Vec<SharedRoomPartnerRef> = Vec::new();
     for mut p in std::mem::take(&mut room.partners) {
+        if p.gist_id == my_gid_ref {
+            continue;
+        }
         match pull_gist_room_payload(&p.gist_id, token) {
             Ok(payload) => {
                 friend_ok = true;
@@ -653,10 +1021,36 @@ pub fn sync_shared_room(
                 p.items = payload.items;
                 p.last_synced_at = Some(now_iso.into());
                 notes.push(format!("Pulled {} from @{}", p.items.len(), p.label));
+                for pref in payload.partners {
+                    discovered_peer_refs.push(pref);
+                }
+                if let Some(pgid) = payload.partner_gist_id {
+                    discovered_peer_refs.push(SharedRoomPartnerRef {
+                        gist_id: pgid,
+                        label: payload.partner_label.unwrap_or_else(|| "Friend".into()),
+                    });
+                }
             }
             Err(e) => notes.push(e),
         }
         refreshed_partners.push(p);
+    }
+    for pref in discovered_peer_refs {
+        if refreshed_partners.len() >= 8 {
+            break;
+        }
+        if pref.gist_id != my_gid_ref && !refreshed_partners.iter().any(|p| p.gist_id == pref.gist_id) {
+            if let Ok(payload) = pull_gist_room_payload(&pref.gist_id, token) {
+                friend_ok = true;
+                notes.push(format!("Linked @{} ({})", payload.owner_login, payload.items.len()));
+                refreshed_partners.push(SharedRoomPartner {
+                    gist_id: pref.gist_id,
+                    label: payload.owner_login,
+                    items: payload.items,
+                    last_synced_at: Some(now_iso.into()),
+                });
+            }
+        }
     }
     room.partners = refreshed_partners;
 
@@ -720,14 +1114,17 @@ pub fn sync_shared_room(
 }
 
 pub fn join_friend_room(friend_code: &str, token: &str, now_iso: &str) -> SharedSyncResult {
-    let Some(friend_gist_id) = parse_shared_room_code(friend_code) else {
-        return SharedSyncResult {
-            ok: false,
-            room: SharedVaultRoom::default(),
-            message: "Invalid room code. Paste ogv-room:v1:..., ogv://room/..., or Gist URL.".into(),
-            share_code: None,
-            warning: None,
-        };
+    let friend_gist_id = match resolve_room_input_to_gist_id(friend_code, token) {
+        Ok(id) => id,
+        Err(msg) => {
+            return SharedSyncResult {
+                ok: false,
+                room: SharedVaultRoom::default(),
+                message: msg,
+                share_code: None,
+                warning: None,
+            };
+        }
     };
 
     let payload = match pull_gist_room_payload(&friend_gist_id, token) {
@@ -751,12 +1148,28 @@ pub fn join_friend_room(friend_code: &str, token: &str, now_iso: &str) -> Shared
         }
     }
 
-    let partner = SharedRoomPartner {
+    let mut partners = Vec::new();
+    partners.push(SharedRoomPartner {
         gist_id: friend_gist_id.clone(),
         label: payload.owner_login.clone(),
         items: payload.items.clone(),
         last_synced_at: Some(now_iso.into()),
-    };
+    });
+    for pref in &payload.partners {
+        if partners.len() >= 8 {
+            break;
+        }
+        if pref.gist_id != friend_gist_id && !partners.iter().any(|p| p.gist_id == pref.gist_id) {
+            if let Ok(peer_payload) = pull_gist_room_payload(&pref.gist_id, token) {
+                partners.push(SharedRoomPartner {
+                    gist_id: pref.gist_id.clone(),
+                    label: peer_payload.owner_login,
+                    items: peer_payload.items,
+                    last_synced_at: Some(now_iso.into()),
+                });
+            }
+        }
+    }
 
     let room = SharedVaultRoom {
         id: format!("room_{}", friend_gist_id.chars().take(12).collect::<String>()),
@@ -767,16 +1180,18 @@ pub fn join_friend_room(friend_code: &str, token: &str, now_iso: &str) -> Shared
         friend_gist_id: Some(friend_gist_id),
         friend_label: payload.owner_login.clone(),
         friend_items: payload.items.clone(),
-        partners: vec![partner],
+        partners,
         last_synced_at: Some(now_iso.into()),
         created_at: now_iso.into(),
+        room_pin: payload.room_pin.clone().or_else(|| Some(generate_random_room_pin())),
+        public_pin: payload.public_pin,
     };
 
     if !clean.is_empty() {
         let mut push_res = push_my_room_half(room, &clean, now_iso);
         if push_res.ok {
             push_res.message = format!(
-                "Joined \"{}\"! Loaded {} repos from @{}. Share your code back so they see yours!",
+                "Joined \"{}\"! Synced {} repos from @{} (auto-linked!).",
                 push_res.room.room_name,
                 push_res.room.friend_items.len(),
                 push_res.room.friend_label
@@ -828,12 +1243,28 @@ pub fn discover_shared_rooms(token: &str, now_iso: &str) -> Result<Vec<SharedVau
             let mut partners = Vec::new();
             let mut friend_label = payload.partner_label.clone().unwrap_or_else(|| "Friend".into());
             let mut friend_items = Vec::new();
+            let mut partner_ids: Vec<String> = Vec::new();
             if let Some(fid) = payload.partner_gist_id.as_deref() {
-                if let Ok(fp) = pull_gist_room_payload(fid, &clean) {
-                    friend_label = fp.owner_login.clone();
-                    friend_items = fp.items.clone();
+                partner_ids.push(fid.to_string());
+            }
+            for pref in &payload.partners {
+                if !partner_ids.contains(&pref.gist_id) {
+                    partner_ids.push(pref.gist_id.clone());
+                }
+            }
+            for (comment_gid, _) in discover_comment_partners(id, &clean) {
+                if !partner_ids.contains(&comment_gid) {
+                    partner_ids.push(comment_gid);
+                }
+            }
+            for fid in partner_ids.into_iter().filter(|f| f != id).take(8) {
+                if let Ok(fp) = pull_gist_room_payload(&fid, &clean) {
+                    if friend_items.is_empty() {
+                        friend_label = fp.owner_login.clone();
+                        friend_items = fp.items.clone();
+                    }
                     partners.push(SharedRoomPartner {
-                        gist_id: fid.to_string(),
+                        gist_id: fid,
                         label: fp.owner_login,
                         items: fp.items,
                         last_synced_at: Some(now_iso.into()),
@@ -852,6 +1283,8 @@ pub fn discover_shared_rooms(token: &str, now_iso: &str) -> Result<Vec<SharedVau
                 partners,
                 last_synced_at: Some(now_iso.into()),
                 created_at: now_iso.into(),
+                room_pin: payload.room_pin,
+                public_pin: payload.public_pin,
             });
         }
     }

@@ -96,6 +96,7 @@ data class FetchRepositoriesResult(
     val page: Int = 1,
     @SerialName("from_cache") val fromCache: Boolean = false,
     @SerialName("is_rate_limit") val isRateLimit: Boolean = false,
+    @SerialName("pending_candidates") val pendingCandidates: List<Repository> = emptyList(),
 )
 
 @Immutable
@@ -235,8 +236,8 @@ data class UserAndRateResult(
 @Serializable
 data class AppUpdateInfo(
     @SerialName("has_update") val hasUpdate: Boolean = false,
-    @SerialName("current_version") val currentVersion: String = "3.0.1",
-    @SerialName("latest_version") val latestVersion: String = "3.0.1",
+    @SerialName("current_version") val currentVersion: String = "3.1.0",
+    @SerialName("latest_version") val latestVersion: String = "3.1.0",
     @SerialName("release_name") val releaseName: String = "",
     @SerialName("release_body") val releaseBody: String = "",
     @SerialName("published_at") val publishedAt: String = "",
@@ -341,6 +342,8 @@ data class SharedVaultRoom(
     val partners: List<SharedRoomPartner> = emptyList(),
     @SerialName("last_synced_at") val lastSyncedAt: String? = null,
     @SerialName("created_at") val createdAt: String = "",
+    @SerialName("room_pin") val roomPin: String? = null,
+    @SerialName("public_pin") val publicPin: Boolean = true,
 )
 
 @Serializable
@@ -412,17 +415,21 @@ data class PersonalGistFound(
 )
 
 enum class AppThemeMode { SYSTEM, DARK, LIGHT, AMOLED }
-enum class MainTab { DISCOVER, TRENDING, SPOTLIGHT, AI_LAB, VAULT }
+enum class MainTab { DISCOVER, ANDROID_APPS, SPOTLIGHT, AI_LAB, VAULT }
 
 @Serializable
 data class PersistedTabFilters(
     val activeTab: String = MainTab.DISCOVER.name,
+    val discoverMode: String = "apk",
     val isApkScope: Boolean = true,
     val discoverCategory: String = "android-apks",
     val discoverSort: String = "stars",
     val discoverPeriod: String = "today",
     val discoverMinStars: Long = 0L,
     val discoverLanguage: String = "",
+    val androidCategory: String = "android-apks",
+    val androidSort: String = "stars",
+    val androidLanguage: String = "",
     val trendingScope: String = "apk",
     val trendingPeriod: String = "daily",
     val trendingLanguage: String = "",
@@ -448,6 +455,14 @@ data class CachedDetailEntry(
     val slug: String = "",
     @SerialName("cached_at_ms") val cachedAtMs: Long = 0L,
     val bundle: RepoDetailBundle = RepoDetailBundle(),
+)
+
+@Serializable
+data class DiskApkCacheEntry(
+    val slug: String = "",
+    @SerialName("has_apk") val hasApk: Boolean = false,
+    @SerialName("cached_at_ms") val cachedAtMs: Long = 0L,
+    val release: LatestRelease? = null,
 )
 
 @Serializable

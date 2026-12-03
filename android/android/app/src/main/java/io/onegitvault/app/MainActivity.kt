@@ -219,7 +219,6 @@ private fun OneGitVaultRoot(
         viewModel.onInstallPermissionSettingsReturned(context)
     }
     val bookmarkedIds = remember(state.bookmarks) { state.bookmarks.map { it.id }.toHashSet() }
-    val isRefreshingAny = (state.discoverLoading || state.trendingLoading || state.aiLabLoading || state.spotlightLoading) && state.detailRepo == null
 
     val tabs = MainTab.entries
     val tabPagerState = rememberPagerState(
@@ -227,6 +226,14 @@ private fun OneGitVaultRoot(
         pageCount = { tabs.size },
     )
     val activePageTab = tabs.getOrElse(tabPagerState.currentPage) { MainTab.DISCOVER }
+    val isRefreshingAny = state.detailRepo == null && when (activePageTab) {
+        MainTab.DISCOVER -> if (state.discoverMode == "trending") state.trendingLoading else state.discoverLoading
+        MainTab.ANDROID_APPS -> state.androidLoading
+        MainTab.SPOTLIGHT -> state.spotlightLoading
+        MainTab.AI_LAB -> state.aiLabLoading
+        MainTab.VAULT -> false
+    }
+    val isAndroidAppsActive = activePageTab == MainTab.ANDROID_APPS
     val isSpotlightActive = activePageTab == MainTab.SPOTLIGHT
     val isVaultActive = activePageTab == MainTab.VAULT
     val vaultTagSuggestions = remember(state.annotations) {
@@ -285,19 +292,20 @@ private fun OneGitVaultRoot(
                 val (modeOptions, selectedModeId, onSelectMode) = when (state.activeTab) {
                     MainTab.DISCOVER -> Triple(
                         listOf(
-                            TopBarModeOption("apk", "APKs", "Android APKs", Icons.Rounded.Android),
+                            TopBarModeOption("apk", "Android", "Android APKs", Icons.Rounded.Android),
                             TopBarModeOption("global", "Global", "Global Repos", Icons.Rounded.Public),
+                            TopBarModeOption("trending", "Trending", "Trending Repos", Icons.Rounded.Whatshot),
                         ),
-                        if (state.isApkScope) "apk" else "global",
-                        { id: String -> viewModel.setDiscoverScope(id == "apk") },
+                        state.discoverMode,
+                        viewModel::setDiscoverMode,
                     )
-                    MainTab.TRENDING -> Triple(
+                    MainTab.ANDROID_APPS -> Triple(
                         listOf(
-                            TopBarModeOption("apk", "APKs", "Android APKs", Icons.Rounded.Android),
-                            TopBarModeOption("all", "Global", "Global Repos", Icons.Rounded.Public),
+                            TopBarModeOption("stars", "Top APKs", "Top Verified APKs", Icons.Rounded.Star),
+                            TopBarModeOption("updated", "Recent", "Recent APK Releases", Icons.Rounded.Update),
                         ),
-                        state.trendingScope,
-                        { id: String -> viewModel.setTrendingFilter(scope = id) },
+                        if (state.androidSort == "updated") "updated" else "stars",
+                        viewModel::setAndroidSort,
                     )
                     MainTab.SPOTLIGHT -> Triple(
                         listOf(
@@ -332,17 +340,22 @@ private fun OneGitVaultRoot(
                     activeSearchQuery = when {
                         isSpotlightActive -> state.spotlightKeyword
                         isVaultActive -> state.vaultSearchQuery
+                        isAndroidAppsActive -> state.androidSearchQuery
                         else -> state.discoverSearchQuery
                     },
                     placeholderText = when {
                         isSpotlightActive -> "Search Spotlight..."
                         isVaultActive -> "Filter Vault, notes, #tags..."
-                        else -> "Search repos..."
+                        isAndroidAppsActive -> "Search verified Android APKs..."
+                        else -> "Search repositories, topics, or @user..."
                     },
                     isSpotlight = isSpotlightActive,
                     isVault = isVaultActive,
                     spotlightKeywords = state.meta.spotlightKeywords,
                     vaultTagSuggestions = vaultTagSuggestions,
+                    searchHistory = state.searchHistory,
+                    onRemoveSearchHistory = viewModel::removeSearchHistoryItem,
+                    onClearSearchHistory = viewModel::clearSearchHistory,
                     modeOptions = modeOptions,
                     selectedModeId = selectedModeId,
                     onSelectMode = onSelectMode,
@@ -361,6 +374,7 @@ private fun OneGitVaultRoot(
                         when {
                             isSpotlightActive -> viewModel.selectSpotlightKeyword(q)
                             isVaultActive -> viewModel.setVaultSearchQuery(q)
+                            isAndroidAppsActive -> viewModel.setAndroidSearch(q)
                             else -> viewModel.setDiscoverSearch(q, navigateToDiscover = true)
                         }
                     },
@@ -368,6 +382,7 @@ private fun OneGitVaultRoot(
                         when {
                             isSpotlightActive -> viewModel.selectSpotlightKeyword("")
                             isVaultActive -> viewModel.setVaultSearchQuery("")
+                            isAndroidAppsActive -> viewModel.setAndroidSearch("")
                             else -> viewModel.setDiscoverSearch("", navigateToDiscover = state.activeTab == MainTab.DISCOVER)
                         }
                     },
@@ -383,7 +398,7 @@ private fun OneGitVaultRoot(
             HorizontalPager(
                 state = tabPagerState,
                 key = { tabs[it].name },
-                beyondViewportPageCount = 0,
+                beyondViewportPageCount = 1,
                 modifier = Modifier
                     .fillMaxSize()
                     .padding(top = innerPadding.calculateTopPadding()),
@@ -391,13 +406,16 @@ private fun OneGitVaultRoot(
                 when (tabs[page]) {
                     MainTab.DISCOVER -> DiscoverScreen(
                         state = state,
+                        onSelectMode = viewModel::setDiscoverMode,
                         onSelectCategory = viewModel::setDiscoverCategory,
                         onSelectSort = viewModel::setDiscoverSort,
                         onSelectPeriod = viewModel::setDiscoverPeriod,
                         onSelectMinStars = viewModel::setDiscoverMinStars,
                         onSelectLanguage = viewModel::setDiscoverLanguage,
+                        onSetTrendingFilter = { s, p, l -> viewModel.setTrendingFilter(s, p, l) },
                         onClearSearch = { viewModel.setDiscoverSearch("") },
                         onRefresh = { viewModel.loadDiscoverFeed(reset = true, forceRefresh = true) },
+                        onRefreshTrending = { viewModel.loadTrendingFeed(forceRefresh = true) },
                         onLoadMore = { viewModel.loadDiscoverFeed(reset = false) },
                         onOpenRepo = viewModel::openRepoDetail,
                         onToggleBookmark = viewModel::toggleBookmark,
@@ -407,14 +425,19 @@ private fun OneGitVaultRoot(
                         onDismissBrief = viewModel::dismissMorningBrief,
                     )
 
-                    MainTab.TRENDING -> TrendingScreen(
+                    MainTab.ANDROID_APPS -> AndroidAppsScreen(
                         state = state,
-                        onSetFilter = { s, p, l -> viewModel.setTrendingFilter(s, p, l) },
-                        onRefresh = { viewModel.loadTrendingFeed(forceRefresh = true) },
+                        onSelectCategory = viewModel::setAndroidCategory,
+                        onSelectSort = viewModel::setAndroidSort,
+                        onSelectLanguage = viewModel::setAndroidLanguage,
+                        onToggleOnlyReadyApks = viewModel::toggleAndroidOnlyReadyApks,
+                        onClearSearch = { viewModel.setAndroidSearch("") },
+                        onSearchAllGitHub = { q -> viewModel.setDiscoverSearch(q, navigateToDiscover = true) },
+                        onRefresh = { viewModel.loadAndroidAppsFeed(reset = true, forceRefresh = true) },
+                        onLoadMore = { viewModel.loadAndroidAppsFeed(reset = false) },
                         onOpenRepo = viewModel::openRepoDetail,
                         onToggleBookmark = viewModel::toggleBookmark,
-                        onCoWatch = viewModel::openCoWatchPicker,
-                        onQuickDownloadApk = { asset -> downloadApkGuarded(asset, null) },
+                        onQuickDownloadApk = { asset, repoOwner -> downloadApkGuarded(asset, repoOwner) },
                     )
 
                     MainTab.SPOTLIGHT -> SpotlightScreen(
@@ -472,7 +495,7 @@ private fun OneGitVaultRoot(
                         onQuickDownloadApk = { asset -> downloadApkGuarded(asset, null) },
                         onOpenAuth = { viewModel.setAuthDialog(true) },
                         onSelectRoom = viewModel::selectSharedRoom,
-                        onCreateRoom = viewModel::createSharedRoom,
+                        onCreateRoom = { name, pin, pub -> viewModel.createSharedRoom(name, pin, pub) },
                         onJoinFriendRoom = viewModel::joinFriendSharedRoom,
                         onPairFriendCode = viewModel::pairFriendCodeToCurrentRoom,
                         onSyncActiveRoom = viewModel::syncActiveSharedRoom,
@@ -489,6 +512,8 @@ private fun OneGitVaultRoot(
                         onScanInstalledApps = { deep -> viewModel.scanInstalledAppsForGitHubRepos(deep) },
                         onTrackDiscoveredApps = viewModel::trackDiscoveredAppsBatch,
                         onRemovePartnerFromRoom = viewModel::removePartnerFromActiveRoom,
+                        onAddBatchToRoom = { list, rid, note -> viewModel.addBatchToSharedRoom(list, rid, note) },
+                        onSaveAllRoomReposToVault = viewModel::saveAllRoomReposToVault,
                     )
                 }
             }
@@ -517,7 +542,9 @@ private fun OneGitVaultRoot(
                 onClearCache = { viewModel.clearCacheStorage() },
                 onRefreshFeeds = {
                     viewModel.loadDiscoverFeed(reset = true, forceRefresh = true)
-                    viewModel.checkUserStatus()
+                    viewModel.loadAndroidAppsFeed(reset = true, forceRefresh = true)
+                    if (state.discoverMode == "trending") viewModel.loadTrendingFeed(forceRefresh = true)
+                    viewModel.checkUserStatus(showFeedback = true)
                 },
                 onBuildBackupJson = viewModel::buildBackupJson,
                 onBuildMarkdownExport = viewModel::buildMarkdownExport,
@@ -539,7 +566,7 @@ private fun OneGitVaultRoot(
                 onSavePat = viewModel::saveManualToken,
                 onStartDeviceFlow = viewModel::startOAuthDeviceFlow,
                 onSignOut = viewModel::signOutGitHub,
-                onRefreshQuota = viewModel::checkUserStatus,
+                onRefreshQuota = { viewModel.checkUserStatus(showFeedback = true) },
                 onClose = { viewModel.setAuthDialog(false) },
             )
         }

@@ -88,7 +88,8 @@ pub struct SpotlightKeyword {
     pub query: String,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(default)]
 pub struct FetchRepositoriesResult {
     pub repositories: Vec<Repository>,
     pub total_count: u64,
@@ -96,6 +97,8 @@ pub struct FetchRepositoriesResult {
     pub page: u32,
     pub from_cache: bool,
     pub is_rate_limit: bool,
+    #[serde(default)]
+    pub pending_candidates: Vec<Repository>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

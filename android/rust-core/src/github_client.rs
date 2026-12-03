@@ -1,6 +1,6 @@
 use crate::curated::{
     apk_categories, curated_android_apks, curated_eval_repos, curated_global_repos,
-    curated_mcp_repos, explore_categories, is_mcp_repository,
+    curated_mcp_repos, explore_categories, is_mcp_repository, verified_apk_seed_slugs,
 };
 use crate::models::{
     AppUpdateInfo, DeviceCodeSession, DevicePollResult, FetchRepositoriesResult,
@@ -8,23 +8,26 @@ use crate::models::{
     Repository,
 };
 use crate::readme_parser::parse_readme_summary;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
 use std::io::Read;
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 const BASE_API: &str = "https://api.github.com";
-const UA: &str = "OneGitVault-Android/3.0.1";
+const UA: &str = "OneGitVault-Android/3.1.0";
 const PERSONAL_GIST_FILENAME: &str = "onegitvault-bookmarks.json";
 const PERSONAL_GIST_DESC: &str = "OneGitVault Bookmarks — synced automatically";
 
 static SHARED_AGENT: OnceLock<ureq::Agent> = OnceLock::new();
+static WEB_AGENT: OnceLock<ureq::Agent> = OnceLock::new();
 static TRANSLATE_AGENT: OnceLock<ureq::Agent> = OnceLock::new();
 static SEARCH_CACHE: OnceLock<Mutex<HashMap<String, (Instant, FetchRepositoriesResult)>>> = OnceLock::new();
 static BUNDLE_CACHE: OnceLock<Mutex<HashMap<String, (Instant, RepoDetailBundle)>>> = OnceLock::new();
 static SUMMARY_CACHE: OnceLock<Mutex<HashMap<String, (Instant, ReadmeSummary)>>> = OnceLock::new();
 static TRANSLATE_CACHE: OnceLock<Mutex<HashMap<String, (Instant, String)>>> = OnceLock::new();
+static APK_RELEASE_CACHE: OnceLock<Mutex<HashMap<String, (Instant, LatestRelease)>>> = OnceLock::new();
+static NON_APK_CACHE: OnceLock<Mutex<HashMap<String, Instant>>> = OnceLock::new();
 
 fn bounded_cache_insert<V>(
     map: &mut HashMap<String, (Instant, V)>,
@@ -54,6 +57,79 @@ fn summary_cache() -> &'static Mutex<HashMap<String, (Instant, ReadmeSummary)>> 
 
 fn translate_cache() -> &'static Mutex<HashMap<String, (Instant, String)>> {
     TRANSLATE_CACHE.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+fn apk_release_cache() -> &'static Mutex<HashMap<String, (Instant, LatestRelease)>> {
+    APK_RELEASE_CACHE.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+fn non_apk_cache() -> &'static Mutex<HashMap<String, Instant>> {
+    NON_APK_CACHE.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+fn web_agent() -> &'static ureq::Agent {
+    WEB_AGENT.get_or_init(|| {
+        ureq::AgentBuilder::new()
+            .timeout_connect(Duration::from_secs(4))
+            .timeout(Duration::from_secs(7))
+            .build()
+    })
+}
+
+fn is_known_non_apk(key: &str) -> bool {
+    if let Ok(guard) = non_apk_cache().lock() {
+        if let Some(ts) = guard.get(key) {
+            return ts.elapsed() < Duration::from_secs(43_200);
+        }
+    }
+    false
+}
+
+fn record_non_apk(key: String) {
+    if let Ok(mut guard) = non_apk_cache().lock() {
+        if guard.len() >= 400 {
+            guard.retain(|_, ts| ts.elapsed() < Duration::from_secs(43_200));
+            if guard.len() >= 400 {
+                if let Some(oldest) = guard.iter().max_by_key(|(_, ts)| ts.elapsed()).map(|(k, _)| k.clone()) {
+                    guard.remove(&oldest);
+                }
+            }
+        }
+        guard.insert(key, Instant::now());
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(default)]
+pub struct DiskApkCacheItem {
+    pub slug: String,
+    pub has_apk: bool,
+    pub release: Option<LatestRelease>,
+}
+
+pub fn warm_apk_release_cache(items: Vec<DiskApkCacheItem>) -> usize {
+    let mut loaded = 0usize;
+    let ttl = Duration::from_secs(21_600);
+    for it in items.into_iter().take(250) {
+        let Some(clean) = crate::shared_vault::parse_repo_full_name(&it.slug) else {
+            continue;
+        };
+        let key = clean.to_lowercase();
+        if it.has_apk {
+            if let Some(rel) = it.release {
+                if rel.assets.iter().any(|a| is_mobile_apk_asset(&a.name, &a.content_type)) {
+                    if let Ok(mut guard) = apk_release_cache().lock() {
+                        bounded_cache_insert(&mut guard, key, rel, ttl, 250);
+                        loaded += 1;
+                    }
+                }
+            }
+        } else {
+            record_non_apk(key);
+            loaded += 1;
+        }
+    }
+    loaded
 }
 
 fn shared_agent() -> &'static ureq::Agent {
@@ -325,6 +401,129 @@ fn fetch_user_public_repos(username: &str, token: &str) -> Vec<Repository> {
         .collect()
 }
 
+pub fn expand_intelligent_query_terms(raw: &str) -> String {
+    let collapsed = raw.split_whitespace().collect::<Vec<_>>().join(" ");
+    if collapsed.is_empty() {
+        return collapsed;
+    }
+    // Preserve explicit GitHub qualifiers, quoted expressions, boolean operators, or handles
+    if collapsed.starts_with('@')
+        || collapsed.contains(':')
+        || collapsed.contains('"')
+        || collapsed.contains('(')
+        || collapsed.contains('/')
+        || collapsed.contains(" OR ")
+        || collapsed.contains(" AND ")
+    {
+        return collapsed;
+    }
+
+    let words: Vec<&str> = collapsed.split(' ').filter(|w| !w.is_empty()).collect();
+    let is_plain_word = |w: &str| {
+        w.chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+    };
+    if (2..=4).contains(&words.len()) && words.iter().all(|w| is_plain_word(w)) {
+        let joined = words.join("").replace(['-', '_'], "");
+        let hyphenated = words.join("-");
+        let mut variants = Vec::new();
+        if !joined.is_empty() {
+            variants.push(joined);
+        }
+        if !hyphenated.is_empty() && !variants.contains(&hyphenated) {
+            variants.push(hyphenated);
+        }
+        variants.push(format!("({collapsed})"));
+        return format!("({})", variants.join(" OR "));
+    }
+
+    if words.len() == 1 && is_plain_word(words[0]) {
+        let w = words[0];
+        if w.contains('-') || w.contains('_') {
+            let split_space = w.replace(['-', '_'], " ").split_whitespace().collect::<Vec<_>>().join(" ");
+            let joined = w.replace(['-', '_'], "");
+            let mut variants = vec![w.to_string()];
+            if !joined.is_empty() && !variants.contains(&joined) {
+                variants.push(joined);
+            }
+            if !split_space.is_empty() && split_space.contains(' ') {
+                variants.push(format!("({split_space})"));
+            }
+            if variants.len() > 1 {
+                return format!("({})", variants.join(" OR "));
+            }
+        }
+        // Split explicit CamelCase (e.g. "CapCraft" -> also match "cap craft" / "cap-craft")
+        let mut camel_parts: Vec<String> = Vec::new();
+        let mut cur = String::new();
+        for ch in w.chars() {
+            if ch.is_ascii_uppercase() && !cur.is_empty() && cur.chars().last().map(|p| p.is_ascii_lowercase()).unwrap_or(false) {
+                camel_parts.push(cur);
+                cur = String::new();
+            }
+            cur.push(ch);
+        }
+        if !cur.is_empty() {
+            camel_parts.push(cur);
+        }
+        if (2..=4).contains(&camel_parts.len()) {
+            let hyphenated = camel_parts.join("-").to_lowercase();
+            let spaced = camel_parts.join(" ").to_lowercase();
+            return format!("({w} OR {hyphenated} OR ({spaced}))");
+        }
+    }
+
+    collapsed
+}
+
+fn normalize_search_ident(raw: &str) -> String {
+    raw.chars()
+        .filter(|c| c.is_ascii_alphanumeric())
+        .flat_map(|c| c.to_lowercase())
+        .collect()
+}
+
+fn rank_search_results(repos: &mut [Repository], raw_query: &str) {
+    let q_norm = normalize_search_ident(raw_query);
+    if q_norm.is_empty() {
+        return;
+    }
+    let q_words: Vec<String> = raw_query
+        .split(|c: char| !c.is_ascii_alphanumeric())
+        .filter(|s| !s.is_empty())
+        .map(|s| s.to_lowercase())
+        .collect();
+
+    repos.sort_by(|a, b| {
+        let score = |r: &Repository| -> (u8, u64) {
+            let name_norm = normalize_search_ident(&r.name);
+            let full_norm = normalize_search_ident(&r.full_name);
+            let desc_lower = r.description.as_deref().unwrap_or("").to_lowercase();
+            let tier = if name_norm == q_norm || full_norm == q_norm {
+                5
+            } else if name_norm.starts_with(&q_norm) {
+                4
+            } else if name_norm.contains(&q_norm) || full_norm.contains(&q_norm) {
+                3
+            } else if !q_words.is_empty()
+                && q_words.iter().all(|w| {
+                    r.name.to_lowercase().contains(w)
+                        || r.topics.iter().any(|t| t.to_lowercase().contains(w))
+                        || desc_lower.contains(w)
+                })
+            {
+                2
+            } else if r.has_apks {
+                1
+            } else {
+                0
+            };
+            (tier, r.stargazers_count)
+        };
+        score(b).cmp(&score(a))
+    });
+}
+
 pub fn build_search_query(
     category_id: &str,
     search_query: &str,
@@ -340,12 +539,13 @@ pub fn build_search_query(
             if let Some(handle) = stripped {
                 return format!("user:{handle}");
             }
-            return q.to_string();
+            return expand_intelligent_query_terms(q);
         }
+        let expanded = expand_intelligent_query_terms(q);
         if is_apk_tab {
-            parts.push(format!("{q} topic:android"));
+            parts.push(format!("{expanded} topic:android"));
         } else {
-            parts.push(q.to_string());
+            parts.push(expanded);
         }
         if min_stars > 0 {
             parts.push(format!("stars:>={min_stars}"));
@@ -424,7 +624,7 @@ fn effective_search_params(sort: &str, period: &str) -> (&'static str, Option<u6
     }
     let api_sort = match sort {
         "forks" => "forks",
-        "updated" => "updated",
+        "updated" | "newest" => "updated",
         _ => "stars",
     };
     let days = match period {
@@ -543,18 +743,14 @@ pub fn fetch_repositories(
     if direct_user_search && page == 1 {
         if let Some(handle) = extract_possible_github_username(trimmed_q) {
             owned_repos = fetch_user_public_repos(&handle, token);
-        } else if !trimmed_q.contains(' ') && trimmed_q.contains('/') {
-            if let Ok(exact_repo) = fetch_repo_by_full_name(trimmed_q, token) {
+        } else if let Some(slug) = crate::shared_vault::parse_repo_full_name(trimmed_q) {
+            if let Ok(exact_repo) = fetch_repo_by_full_name(&slug, token) {
                 owned_repos.push(exact_repo);
             }
         }
     }
 
-    let search_q = trimmed_q
-        .strip_prefix('@')
-        .filter(|h| !h.contains(' '))
-        .unwrap_or(trimmed_q);
-    let effective_search_q = if direct_user_search { search_q } else { q.as_str() };
+    let effective_search_q = q.as_str();
     let exclude_mcp = !direct_user_search;
     let force_apk_tag = is_apk_tab && !direct_user_search;
 
@@ -585,6 +781,25 @@ pub fn fetch_repositories(
                     }
                 }
             }
+            // If an explicit APK-tab search found < 3 hits due to missing `topic:android`, broaden with intelligent query
+            if !direct_user_search && is_apk_tab && !trimmed_q.is_empty() && repos.len() < 3 && page == 1 {
+                let broad_q = format!("{} android", expand_intelligent_query_terms(trimmed_q));
+                if let Ok((broad_repos, broad_total)) = query_github_search_once(
+                    &broad_q,
+                    "",
+                    page,
+                    clamped_per_page,
+                    true,
+                    false,
+                    token,
+                ) {
+                    if !broad_repos.is_empty() {
+                        repos = broad_repos;
+                        total_count = broad_total;
+                    }
+                }
+            }
+            let mut used_curated_fallback = false;
             if !owned_repos.is_empty() {
                 let mut seen = std::collections::HashSet::new();
                 let mut merged = Vec::with_capacity(owned_repos.len() + repos.len());
@@ -597,18 +812,26 @@ pub fn fetch_repositories(
                 total_count = total_count.max(repos.len() as u64);
             } else if !direct_user_search && repos.is_empty() && page == 1 && is_apk_tab {
                 repos = curated_android_apks();
+                used_curated_fallback = true;
+            }
+            if !trimmed_q.is_empty() {
+                rank_search_results(&mut repos, trimmed_q);
             }
             let out = FetchRepositoriesResult {
-                has_more: !repos.is_empty()
+                has_more: !used_curated_fallback
+                    && !repos.is_empty()
                     && (page * clamped_per_page) < (total_count.min(1000) as u32),
                 repositories: repos,
                 total_count,
                 page,
-                from_cache: false,
+                from_cache: used_curated_fallback,
                 is_rate_limit: false,
+                ..Default::default()
             };
-            if let Ok(mut guard) = search_cache().lock() {
-                bounded_cache_insert(&mut guard, cache_key, out.clone(), Duration::from_secs(240), 100);
+            if !used_curated_fallback {
+                if let Ok(mut guard) = search_cache().lock() {
+                    bounded_cache_insert(&mut guard, cache_key, out.clone(), Duration::from_secs(240), 100);
+                }
             }
             out
         }
@@ -621,6 +844,7 @@ pub fn fetch_repositories(
                     page,
                     from_cache: false,
                     is_rate_limit: false,
+                    ..Default::default()
                 };
             }
             let is_rl = status == 403 || status == 429;
@@ -645,6 +869,7 @@ pub fn fetch_repositories(
                 page,
                 from_cache: true,
                 is_rate_limit: is_rl,
+                ..Default::default()
             }
         }
     }
@@ -728,6 +953,7 @@ pub fn fetch_trending_repositories(
                     page: 1,
                     from_cache: false,
                     is_rate_limit: false,
+                    ..Default::default()
                 };
                 if let Ok(mut guard) = search_cache().lock() {
                     bounded_cache_insert(&mut guard, cache_key, out.clone(), Duration::from_secs(240), 100);
@@ -749,6 +975,7 @@ pub fn fetch_trending_repositories(
         page: 1,
         from_cache: true,
         is_rate_limit: false,
+        ..Default::default()
     }
 }
 
@@ -828,6 +1055,7 @@ pub fn fetch_ai_lab_repositories(
                 page,
                 from_cache: false,
                 is_rate_limit: false,
+                ..Default::default()
             };
             if let Ok(mut guard) = search_cache().lock() {
                 bounded_cache_insert(&mut guard, cache_key, out.clone(), Duration::from_secs(240), 100);
@@ -852,6 +1080,7 @@ pub fn fetch_ai_lab_repositories(
         page,
         from_cache: true,
         is_rate_limit: false,
+        ..Default::default()
     }
 }
 
@@ -1003,14 +1232,35 @@ pub fn fetch_repo_detail_bundle(
 
     // Fetch README, releases, starred status, and watch subscription IN PARALLEL (4x faster)
     let has_auth = !sanitize_token(token).is_empty();
-    let (readme_res, releases_res, starred_res, watched_res) = std::thread::scope(|s| {
+    let (readme_res, raw_head_readme, releases_res, starred_res, watched_res) = std::thread::scope(|s| {
         let readme_url = format!("{BASE_API}/repos/{clean_slug}/readme");
+        let raw_head_url = format!("https://raw.githubusercontent.com/{clean_slug}/HEAD/README.md");
         let rel_url = format!("{BASE_API}/repos/{clean_slug}/releases?per_page=10");
         let star_url = format!("{BASE_API}/user/starred/{clean_slug}");
         let sub_url = format!("{BASE_API}/repos/{clean_slug}/subscription");
 
-        let h_readme = s.spawn(move || github_get_text(&readme_url, token, "application/vnd.github.v3.raw"));
-        let h_releases = s.spawn(move || github_get_json(&rel_url, token));
+        let h_readme = s.spawn(move || {
+            if has_auth {
+                github_get_text(&readme_url, token, "application/vnd.github.v3.raw")
+            } else {
+                Ok((404, String::new()))
+            }
+        });
+        let h_raw_head = s.spawn(move || {
+            match shared_agent().get(&raw_head_url).set("User-Agent", UA).call() {
+                Ok(resp) if (200..300).contains(&resp.status()) => {
+                    extract_readme_text(&read_bounded_utf8(resp, 256 * 1024))
+                }
+                _ => String::new(),
+            }
+        });
+        let h_releases = s.spawn(move || {
+            if has_auth {
+                github_get_json(&rel_url, token)
+            } else {
+                Ok((404, serde_json::Value::Null))
+            }
+        });
         let h_star = s.spawn(move || {
             if has_auth {
                 matches!(github_get_json(&star_url, token), Ok((204, _)))
@@ -1033,6 +1283,7 @@ pub fn fetch_repo_detail_bundle(
 
         (
             h_readme.join().ok(),
+            h_raw_head.join().unwrap_or_default(),
             h_releases.join().ok(),
             h_star.join().unwrap_or(false),
             h_watch.join().unwrap_or(false),
@@ -1043,52 +1294,23 @@ pub fn fetch_repo_detail_bundle(
         Some(Ok((s, txt))) if (200..300).contains(&s) => extract_readme_text(&txt),
         _ => String::new(),
     };
+    if readme_markdown.is_empty() && !raw_head_readme.trim().is_empty() {
+        readme_markdown = raw_head_readme;
+    }
     if readme_markdown.is_empty() {
         let raw_agent = shared_agent();
-        let default_br = if repo.default_branch.trim().is_empty() {
-            "main"
-        } else {
-            repo.default_branch.trim()
-        };
-        let mut branches = vec![default_br];
-        for br in ["main", "master", "dev", "develop"] {
-            if !branches.contains(&br) {
-                branches.push(br);
-            }
-        }
-
-        let candidates = [
-            "README.md",
-            "readme.md",
-            "README.zh-CN.md",
-            "README_zh.md",
-            "README.ja.md",
-            "README.ko.md",
-            "README.ru.md",
-            "README.rst",
-        ];
-        'raw_loop: for br in branches {
-            for fname in candidates {
-                let raw_url = format!("https://raw.githubusercontent.com/{clean_slug}/{br}/{fname}");
-                match raw_agent.get(&raw_url).set("User-Agent", UA).call() {
-                    Ok(resp) => {
-                        if (200..300).contains(&resp.status()) {
-                            let txt = read_bounded_utf8(resp, 256 * 1024);
-                            let extracted = extract_readme_text(&txt);
-                            if !extracted.trim().is_empty() {
-                                readme_markdown = extracted;
-                                break 'raw_loop;
-                            }
-                        }
-                    }
-                    Err(ureq::Error::Status(_, _)) => {
-                        // File does not exist at this path (e.g. 404); try next candidate
-                    }
-                    Err(_) => {
-                        // Network transport error (offline/timeout): abort fallback immediately
-                        break 'raw_loop;
+        for fname in ["readme.md", "README.rst", "README.txt", "README"] {
+            let raw_url = format!("https://raw.githubusercontent.com/{clean_slug}/HEAD/{fname}");
+            match raw_agent.get(&raw_url).set("User-Agent", UA).call() {
+                Ok(resp) if (200..300).contains(&resp.status()) => {
+                    let extracted = extract_readme_text(&read_bounded_utf8(resp, 256 * 1024));
+                    if !extracted.trim().is_empty() {
+                        readme_markdown = extracted;
+                        break;
                     }
                 }
+                Ok(_) | Err(ureq::Error::Status(_, _)) => {}
+                Err(_) => break,
             }
         }
     }
@@ -1102,40 +1324,32 @@ pub fn fetch_repo_detail_bundle(
         if (200..300).contains(&s) {
             if let Ok(raw_list) = serde_json::from_value::<Vec<RawRelease>>(val) {
                 for rr in raw_list {
-                    let tag = rr.tag_name.clone();
-                    let rel_name = rr.name.unwrap_or_else(|| tag.clone());
-                    let pub_at = rr.published_at.unwrap_or_default();
-                    let mapped_assets: Vec<ReleaseAsset> = rr
-                        .assets
-                        .into_iter()
-                        .map(|mut a| {
-                            let lower = a.name.to_lowercase();
-                            let is_apk = lower.ends_with(".apk")
-                                || lower.ends_with(".xapk")
-                                || lower.ends_with(".aab")
-                                || a.content_type == "application/vnd.android.package-archive";
-                            a.is_apk = is_apk;
-                            a.release_tag = Some(tag.clone());
-                            a.release_name = Some(rel_name.clone());
-                            a.release_url = rr.html_url.clone();
-                            a.published_at = Some(pub_at.clone());
-                            if is_apk {
-                                apk_assets.push(a.clone());
-                            }
-                            a
-                        })
-                        .collect();
-
-                    releases.push(LatestRelease {
-                        tag_name: tag,
-                        name: rel_name,
-                        published_at: pub_at,
-                        html_url: rr.html_url,
-                        body: rr.body,
-                        assets: mapped_assets,
-                    });
+                    let mapped = map_raw_release_apks(rr);
+                    for a in &mapped.assets {
+                        if a.is_apk {
+                            apk_assets.push(a.clone());
+                        }
+                    }
+                    releases.push(mapped);
                 }
             }
+        }
+    }
+    if releases.is_empty() {
+        if let Some(web_rel) = fetch_apk_release_from_web(&clean_slug) {
+            for a in &web_rel.assets {
+                if a.is_apk {
+                    apk_assets.push(a.clone());
+                }
+            }
+            releases.push(web_rel);
+        } else if let Some(existing_rel) = repo.latest_release.clone() {
+            for a in &existing_rel.assets {
+                if a.is_apk {
+                    apk_assets.push(a.clone());
+                }
+            }
+            releases.push(existing_rel);
         }
     }
 
@@ -1729,6 +1943,832 @@ pub fn check_vault_latest_releases(
                     }));
                 }
             }
+        }
+    }
+    out
+}
+
+pub fn is_mobile_apk_asset(name: &str, content_type: &str) -> bool {
+    let lower = name.trim().to_lowercase();
+    let mime = content_type.trim().to_lowercase();
+    if lower.ends_with(".sha256")
+        || lower.ends_with(".sha512")
+        || lower.ends_with(".sha1")
+        || lower.ends_with(".md5")
+        || lower.ends_with(".sig")
+        || lower.ends_with(".asc")
+        || lower.ends_with(".minisig")
+        || lower.ends_with(".txt")
+        || lower.ends_with(".json")
+        || lower.ends_with(".aab")
+        || lower.ends_with(".xapk")
+        || lower.ends_with(".apks")
+        || lower.ends_with(".apkm")
+        || lower.ends_with(".exe")
+        || lower.ends_with(".msi")
+        || lower.ends_with(".dmg")
+        || lower.ends_with(".deb")
+        || lower.ends_with(".rpm")
+        || lower.ends_with(".appimage")
+        || lower.ends_with(".ipa")
+        || lower.ends_with(".zip")
+        || lower.ends_with(".tar")
+        || lower.ends_with(".tar.gz")
+        || lower.ends_with(".tar.xz")
+        || lower.ends_with(".tar.zst")
+        || lower.ends_with(".tgz")
+    {
+        return false;
+    }
+    lower.ends_with(".apk") || mime == "application/vnd.android.package-archive"
+}
+
+fn is_x86_only_apk_name(name: &str) -> bool {
+    let lower = name.to_lowercase();
+    let has_x86 = lower.contains("x86_64")
+        || lower.contains("x86-64")
+        || lower.contains("amd64")
+        || lower.contains("_x86")
+        || lower.contains("-x86")
+        || lower.contains(".x86.");
+    let has_arm_or_univ = lower.contains("arm64")
+        || lower.contains("aarch64")
+        || lower.contains("armeabi")
+        || lower.contains("armv7")
+        || lower.contains("universal")
+        || lower.contains("fat")
+        || lower.contains("_all")
+        || lower.contains("-all");
+    has_x86 && !has_arm_or_univ
+}
+
+pub fn repo_has_verified_mobile_apk(repo: &Repository) -> bool {
+    let Some(rel) = &repo.latest_release else {
+        return false;
+    };
+    rel.assets.iter().any(|a| {
+        !a.browser_download_url.trim().is_empty()
+            && is_mobile_apk_asset(&a.name, &a.content_type)
+            && !is_x86_only_apk_name(&a.name)
+    })
+}
+
+pub fn is_non_app_sdk_or_list(repo: &Repository) -> bool {
+    let full = repo.full_name.to_lowercase();
+    let name = repo.name.to_lowercase();
+    if matches!(
+        full.as_str(),
+        "flutter/flutter"
+            | "genymobile/scrcpy"
+            | "facebook/react-native"
+            | "dotnet/maui"
+            | "ionic-team/ionic-framework"
+            | "hack-with-github/awesome-hacking"
+    ) {
+        return true;
+    }
+    let has_explicit_apk_topic = repo
+        .topics
+        .iter()
+        .any(|t| matches!(t.to_lowercase().as_str(), "apk" | "android-app" | "fdroid" | "f-droid"));
+    if has_explicit_apk_topic {
+        return false;
+    }
+    if name.starts_with("awesome")
+        || name.ends_with("-awesome")
+        || name.contains("roadmap")
+        || name.contains("cheatsheet")
+        || name.contains("tutorial")
+        || name.contains("interview")
+        || name.ends_with("-sdk")
+        || name.starts_with("sdk-")
+        || name.ends_with("-examples")
+        || name.ends_with("-samples")
+    {
+        return true;
+    }
+    repo.topics.iter().any(|t| {
+        matches!(
+            t.to_lowercase().as_str(),
+            "awesome" | "awesome-list" | "roadmap" | "cheatsheet" | "tutorial" | "framework"
+        )
+    })
+}
+
+fn map_raw_release_apks(rr: RawRelease) -> LatestRelease {
+    let tag = rr.tag_name.clone();
+    let rel_name = rr.name.unwrap_or_else(|| tag.clone());
+    let pub_at = rr.published_at.unwrap_or_default();
+    let mapped_assets: Vec<ReleaseAsset> = rr
+        .assets
+        .into_iter()
+        .map(|mut a| {
+            a.is_apk = is_mobile_apk_asset(&a.name, &a.content_type);
+            a.release_tag = Some(tag.clone());
+            a.release_name = Some(rel_name.clone());
+            a.release_url = rr.html_url.clone();
+            a.published_at = Some(pub_at.clone());
+            a
+        })
+        .collect();
+    LatestRelease {
+        tag_name: tag,
+        name: rel_name,
+        published_at: pub_at,
+        html_url: rr.html_url,
+        body: rr.body,
+        assets: mapped_assets,
+    }
+}
+
+fn parse_expanded_assets_apks(html: &str, slug: &str, tag: &str) -> LatestRelease {
+    let mut assets = Vec::new();
+    let mut seen_urls = HashSet::new();
+    let needle = "/releases/download/";
+    let mut cursor = html;
+    let mut idx_id = 1u64;
+    while let Some(pos) = cursor.find("href=\"") {
+        let rest = &cursor[pos + 6..];
+        let Some(end) = rest.find('"') else {
+            break;
+        };
+        let href = &rest[..end];
+        if href.contains(needle) {
+            let full_url = if href.starts_with("http") {
+                href.to_string()
+            } else {
+                format!("https://github.com{href}")
+            };
+            let raw_name = href.rsplit('/').next().unwrap_or("").split('?').next().unwrap_or("");
+            let decoded_name = url::form_urlencoded::parse(raw_name.as_bytes())
+                .map(|(k, v)| {
+                    if v.is_empty() {
+                        k.into_owned()
+                    } else {
+                        format!("{k}={v}")
+                    }
+                })
+                .collect::<Vec<_>>()
+                .join("");
+            let name = if decoded_name.is_empty() {
+                raw_name.replace("%20", " ")
+            } else {
+                decoded_name.replace('+', " ")
+            };
+            if is_mobile_apk_asset(&name, "") && seen_urls.insert(full_url.clone()) {
+                let release_url = format!("https://github.com/{slug}/releases/tag/{tag}");
+                assets.push(ReleaseAsset {
+                    id: 900_000 + idx_id,
+                    name,
+                    size: 0,
+                    download_count: 0,
+                    browser_download_url: full_url,
+                    content_type: "application/vnd.android.package-archive".into(),
+                    is_apk: true,
+                    release_tag: Some(tag.to_string()),
+                    release_name: Some(format!("{tag} Release")),
+                    release_body: None,
+                    release_url: Some(release_url),
+                    published_at: None,
+                    digest: None,
+                });
+                idx_id += 1;
+            }
+        }
+        cursor = &rest[end..];
+    }
+    LatestRelease {
+        tag_name: tag.to_string(),
+        name: format!("Release {tag}"),
+        published_at: String::new(),
+        html_url: Some(format!("https://github.com/{slug}/releases/tag/{tag}")),
+        body: None,
+        assets,
+    }
+}
+
+fn fetch_apk_release_from_web(slug: &str) -> Option<LatestRelease> {
+    let agent = web_agent();
+    let latest_url = format!("https://github.com/{slug}/releases/latest");
+
+    // Fast path: 0-byte HEAD request resolves redirect -> /releases/tag/{tag}, skipping ~192KB HTML download
+    let mut tag = agent
+        .head(&latest_url)
+        .set("User-Agent", UA)
+        .call()
+        .ok()
+        .and_then(|resp| {
+            resp.get_url()
+                .split("/releases/tag/")
+                .nth(1)
+                .map(|t| t.split(&['?', '#', '/'][..]).next().unwrap_or("").to_string())
+                .filter(|t| !t.is_empty())
+        });
+
+    if let Some(ref tag_str) = tag {
+        let exp_u = format!("https://github.com/{slug}/releases/expanded_assets/{tag_str}");
+        if let Ok(exp_resp) = agent.get(&exp_u).set("Accept", "text/html").set("User-Agent", UA).call() {
+            if (200..300).contains(&exp_resp.status()) {
+                let exp_html = read_bounded_utf8(exp_resp, 128 * 1024);
+                let rel = parse_expanded_assets_apks(&exp_html, slug, tag_str);
+                if rel.assets.iter().any(|a| a.is_apk) {
+                    return Some(rel);
+                }
+                return None;
+            }
+        }
+    }
+
+    // Fallback: bounded GET on releases/latest only if HEAD did not yield a direct release tag
+    let resp = agent
+        .get(&latest_url)
+        .set("Accept", "text/html")
+        .set("User-Agent", UA)
+        .call()
+        .ok()?;
+    let final_url = resp.get_url().to_string();
+    let html = read_bounded_utf8(resp, 128 * 1024);
+
+    if tag.is_none() {
+        tag = final_url
+            .split("/releases/tag/")
+            .nth(1)
+            .map(|t| t.split(&['?', '#', '/'][..]).next().unwrap_or("").to_string())
+            .filter(|t| !t.is_empty());
+    }
+    if tag.is_none() {
+        if let Some(pos) = html.find("/releases/expanded_assets/") {
+            let after = &html[pos + "/releases/expanded_assets/".len()..];
+            if let Some(end) = after.find(&['"', '\'', ' ', '<', '?', '#'][..]) {
+                let t = after[..end].trim().to_string();
+                if !t.is_empty() {
+                    tag = Some(t);
+                }
+            }
+        }
+    }
+
+    let tag_str = tag.unwrap_or_else(|| "latest".into());
+    if tag_str != "latest" {
+        let exp_u = format!("https://github.com/{slug}/releases/expanded_assets/{tag_str}");
+        if let Ok(exp_resp) = agent.get(&exp_u).set("Accept", "text/html").set("User-Agent", UA).call() {
+            if (200..300).contains(&exp_resp.status()) {
+                let exp_html = read_bounded_utf8(exp_resp, 128 * 1024);
+                let rel = parse_expanded_assets_apks(&exp_html, slug, &tag_str);
+                if rel.assets.iter().any(|a| a.is_apk) {
+                    return Some(rel);
+                }
+            }
+        }
+    }
+
+    let direct = parse_expanded_assets_apks(&html, slug, &tag_str);
+    if direct.assets.iter().any(|a| a.is_apk) {
+        Some(direct)
+    } else {
+        None
+    }
+}
+
+fn verify_single_apk_release(slug: &str, token: &str) -> LatestRelease {
+    let clean_tok = sanitize_token(token);
+
+    // Unauthenticated users: resolve releases directly from GitHub Web (0 Core API quota)
+    if clean_tok.is_empty() {
+        return fetch_apk_release_from_web(slug).unwrap_or_default();
+    }
+
+    let mut chosen: Option<LatestRelease> = None;
+    let mut rate_limited = false;
+
+    if let Ok((status, val)) = github_get_json(&format!("{BASE_API}/repos/{slug}/releases/latest"), &clean_tok) {
+        if (200..300).contains(&status) {
+            if let Ok(rr) = serde_json::from_value::<RawRelease>(val) {
+                let mapped = map_raw_release_apks(rr);
+                if mapped.assets.iter().any(|a| a.is_apk) {
+                    chosen = Some(mapped);
+                }
+            }
+        } else if status == 403 || status == 429 {
+            rate_limited = true;
+        }
+    }
+
+    if chosen.is_none() && !rate_limited {
+        if let Ok((status, val)) = github_get_json(&format!("{BASE_API}/repos/{slug}/releases?per_page=3"), &clean_tok) {
+            if (200..300).contains(&status) {
+                if let Ok(list) = serde_json::from_value::<Vec<RawRelease>>(val) {
+                    for rr in list {
+                        let mapped = map_raw_release_apks(rr);
+                        if mapped.assets.iter().any(|a| a.is_apk) {
+                            chosen = Some(mapped);
+                            break;
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    if chosen.is_none() {
+        chosen = fetch_apk_release_from_web(slug);
+    }
+
+    chosen.unwrap_or_default()
+}
+
+fn batch_fetch_releases_graphql(
+    items: &[(String, String)],
+    token: &str,
+) -> HashMap<String, Option<LatestRelease>> {
+    let mut out = HashMap::new();
+    let clean_tok = sanitize_token(token);
+    if clean_tok.is_empty() || items.is_empty() {
+        return out;
+    }
+
+    let mut query_parts = Vec::new();
+    let mut alias_keys: Vec<(String, String)> = Vec::new();
+    for (idx, (key, slug)) in items.iter().take(25).enumerate() {
+        let Some((owner, name)) = slug.split_once('/') else {
+            continue;
+        };
+        let safe_part = |s: &str| {
+            !s.is_empty()
+                && s.len() <= 100
+                && s.bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.'))
+        };
+        if !safe_part(owner) || !safe_part(name) {
+            continue;
+        }
+        let alias = format!("r{idx}");
+        query_parts.push(format!(
+            "{alias}: repository(owner: \"{owner}\", name: \"{name}\") {{ latestRelease {{ tagName name publishedAt url releaseAssets(first: 15) {{ nodes {{ name size downloadCount downloadUrl contentType }} }} }} }}"
+        ));
+        alias_keys.push((alias, key.clone()));
+    }
+
+    if query_parts.is_empty() {
+        return out;
+    }
+
+    let gql_body = serde_json::json!({
+        "query": format!("query {{ {} }}", query_parts.join(" "))
+    });
+    let Ok((status, val)) = gist_request_json("POST", "https://api.github.com/graphql", Some(&gql_body), &clean_tok) else {
+        return out;
+    };
+    if !(200..300).contains(&status) {
+        return out;
+    }
+    let Some(data) = val.get("data").and_then(|v| v.as_object()) else {
+        return out;
+    };
+
+    for (alias, key) in alias_keys {
+        let Some(repo_val) = data.get(&alias) else {
+            continue;
+        };
+        if repo_val.is_null() {
+            continue;
+        }
+        let Some(rel_val) = repo_val.get("latestRelease") else {
+            continue;
+        };
+        if rel_val.is_null() {
+            out.insert(key, None);
+            continue;
+        }
+        let tag_name = rel_val.get("tagName").and_then(|v| v.as_str()).unwrap_or("").to_string();
+        let name = rel_val.get("name").and_then(|v| v.as_str()).unwrap_or(&tag_name).to_string();
+        let published_at = rel_val.get("publishedAt").and_then(|v| v.as_str()).unwrap_or("").to_string();
+        let html_url = rel_val.get("url").and_then(|v| v.as_str()).map(|s| s.to_string());
+        let nodes = rel_val
+            .get("releaseAssets")
+            .and_then(|r| r.get("nodes"))
+            .and_then(|n| n.as_array())
+            .cloned()
+            .unwrap_or_default();
+
+        let mut assets = Vec::new();
+        for (a_idx, node) in nodes.into_iter().enumerate() {
+            let a_name = node.get("name").and_then(|v| v.as_str()).unwrap_or("").to_string();
+            let a_url = node.get("downloadUrl").and_then(|v| v.as_str()).unwrap_or("").to_string();
+            let content_type = node.get("contentType").and_then(|v| v.as_str()).unwrap_or("").to_string();
+            let size = node.get("size").and_then(|v| v.as_u64()).unwrap_or(0);
+            let download_count = node.get("downloadCount").and_then(|v| v.as_u64()).unwrap_or(0);
+            let is_apk = is_mobile_apk_asset(&a_name, &content_type);
+            if !a_name.is_empty() && !a_url.is_empty() {
+                assets.push(ReleaseAsset {
+                    id: 800_000 + a_idx as u64,
+                    name: a_name,
+                    size,
+                    download_count,
+                    browser_download_url: a_url,
+                    content_type,
+                    is_apk,
+                    release_tag: Some(tag_name.clone()),
+                    release_name: Some(name.clone()),
+                    release_body: None,
+                    release_url: html_url.clone(),
+                    published_at: Some(published_at.clone()),
+                    digest: None,
+                });
+            }
+        }
+        if assets.iter().any(|a| a.is_apk && !is_x86_only_apk_name(&a.name)) {
+            out.insert(
+                key,
+                Some(LatestRelease {
+                    tag_name,
+                    name,
+                    published_at,
+                    html_url,
+                    body: None,
+                    assets,
+                }),
+            );
+        } else {
+            out.insert(key, None);
+        }
+    }
+    out
+}
+
+pub fn enrich_android_apks_opts(
+    full_names: &[String],
+    token: &str,
+    force_refresh: bool,
+) -> HashMap<String, LatestRelease> {
+    let mut out = HashMap::new();
+    let mut pending = Vec::new();
+    let mut seen = HashSet::new();
+    let ttl = Duration::from_secs(21_600);
+
+    for slug in full_names.iter().take(40) {
+        let Some(clean) = crate::shared_vault::parse_repo_full_name(slug) else {
+            continue;
+        };
+        let key = clean.to_lowercase();
+        if !seen.insert(key.clone()) {
+            continue;
+        }
+        if !force_refresh {
+            if is_known_non_apk(&key) {
+                continue;
+            }
+            if let Ok(guard) = apk_release_cache().lock() {
+                if let Some((ts, cached)) = guard.get(&key) {
+                    if ts.elapsed() < ttl {
+                        if cached.assets.iter().any(|a| a.is_apk) {
+                            out.insert(key, cached.clone());
+                        }
+                        continue;
+                    }
+                }
+            }
+        }
+        pending.push((key, clean));
+    }
+
+    if pending.is_empty() {
+        return out;
+    }
+
+    let clean_tok = sanitize_token(token);
+    if !clean_tok.is_empty() && pending.len() >= 2 {
+        let gql_map = batch_fetch_releases_graphql(&pending, &clean_tok);
+        if !gql_map.is_empty() {
+            let mut unresolved = Vec::new();
+            for (k, slug) in pending {
+                match gql_map.get(&k) {
+                    Some(Some(rel)) => {
+                        if let Ok(mut cache) = apk_release_cache().lock() {
+                            bounded_cache_insert(&mut cache, k.clone(), rel.clone(), ttl, 250);
+                        }
+                        out.insert(k, rel.clone());
+                    }
+                    Some(None) => {
+                        record_non_apk(k);
+                    }
+                    None => unresolved.push((k, slug)),
+                }
+            }
+            pending = unresolved;
+        }
+    }
+
+    if pending.is_empty() {
+        return out;
+    }
+
+    // Work-stealing pool up to 10 concurrent workers
+    let worker_count = pending.len().min(10);
+    let queue = Mutex::new(pending.into_iter());
+    let results: Mutex<Vec<(String, LatestRelease)>> = Mutex::new(Vec::new());
+    std::thread::scope(|s| {
+        for _ in 0..worker_count {
+            let q_ref = &queue;
+            let res_ref = &results;
+            let tok_ref = &clean_tok;
+            s.spawn(move || loop {
+                let next = q_ref.lock().ok().and_then(|mut q| q.next());
+                let Some((key, slug)) = next else {
+                    break;
+                };
+                let final_rel = verify_single_apk_release(&slug, tok_ref);
+                if let Ok(mut guard) = res_ref.lock() {
+                    guard.push((key, final_rel));
+                }
+            });
+        }
+    });
+
+    if let Ok(resolved) = results.into_inner() {
+        for (k, rel) in resolved {
+            if rel.assets.iter().any(|a| a.is_apk && !is_x86_only_apk_name(&a.name)) {
+                if let Ok(mut cache) = apk_release_cache().lock() {
+                    bounded_cache_insert(&mut cache, k.clone(), rel.clone(), ttl, 250);
+                }
+                out.insert(k, rel);
+            } else {
+                record_non_apk(k);
+            }
+        }
+    }
+    out
+}
+
+pub fn enrich_android_apks(
+    full_names: &[String],
+    token: &str,
+) -> HashMap<String, LatestRelease> {
+    enrich_android_apks_opts(full_names, token, false)
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn fetch_verified_apk_apps(
+    category_id: &str,
+    search_query: &str,
+    sort: &str,
+    language: &str,
+    page: u32,
+    force_refresh: bool,
+    max_verify: u32,
+    token: &str,
+) -> FetchRepositoriesResult {
+    let trimmed_q = search_query.trim();
+    let clean_lang = language.trim();
+    let cache_key = format!(
+        "verified_apk|{category_id}|{trimmed_q}|{sort}|{clean_lang}|{page}"
+    );
+    if !force_refresh {
+        if let Ok(guard) = search_cache().lock() {
+            if let Some((ts, cached)) = guard.get(&cache_key) {
+                if ts.elapsed() < Duration::from_secs(300) {
+                    return cached.clone();
+                }
+            }
+        }
+    }
+
+    let (api_sort, _) = effective_search_params(sort, "all");
+    let mut candidates: Vec<Repository> = Vec::new();
+    let mut is_rate_limit = false;
+    let mut search_total: u64 = 0;
+
+    // 1. Gather category / search candidates across android, android-app, apk, mobile-app, mobile queries
+    let mut search_q = if !trimmed_q.is_empty() {
+        if let Some(handle) = extract_possible_github_username(trimmed_q) {
+            candidates.extend(fetch_user_public_repos(&handle, token));
+            format!("user:{handle}")
+        } else if let Some(slug) = crate::shared_vault::parse_repo_full_name(trimmed_q) {
+            if let Ok(exact) = fetch_repo_by_full_name(&slug, token) {
+                candidates.push(exact);
+            }
+            expand_intelligent_query_terms(trimmed_q)
+        } else {
+            format!("{} topic:android", expand_intelligent_query_terms(trimmed_q))
+        }
+    } else if category_id == "android-apks" {
+        if sort == "updated" {
+            format!("topic:apk pushed:>={} stars:>=5", utc_date_days_ago(90))
+        } else if page % 2 == 1 {
+            "topic:android-app stars:>=20".to_string()
+        } else {
+            "topic:apk stars:>=20".to_string()
+        }
+    } else if sort == "updated" && category_id == "direct-apk" {
+        format!("topic:apk pushed:>={} stars:>=5", utc_date_days_ago(90))
+    } else {
+        build_search_query(category_id, "", 20, true, false)
+    };
+
+    if !clean_lang.is_empty() && !search_q.to_lowercase().contains("language:") {
+        let lang_term = if clean_lang.contains(' ') {
+            format!("language:\"{clean_lang}\"")
+        } else {
+            format!("language:{clean_lang}")
+        };
+        search_q = format!("{search_q} {lang_term}");
+    }
+
+    match query_github_search_once(&search_q, api_sort, page, 35, true, true, token) {
+        Ok((repos, total)) => {
+            search_total = total;
+            candidates.extend(repos);
+        }
+        Err(status) => {
+            is_rate_limit = status == 403 || status == 429;
+            if status == 422 {
+                if let Ok((repos, total)) = query_github_search_once("topic:apk", api_sort, page, 30, true, true, token) {
+                    search_total = total;
+                    candidates.extend(repos);
+                }
+            }
+        }
+    }
+
+    // Remove SDKs/lists from verified APK checks before scanning releases (Explore keeps all Android repos)
+    candidates.retain(|r| !is_non_app_sdk_or_list(r));
+
+    // 2. If search returned sparse real-app candidates (e.g. "topic:mobile" has many JS/iOS frameworks), supplement via verified seed batch
+    if trimmed_q.is_empty() && clean_lang.is_empty() && candidates.len() < 24 {
+        let all_seeds = verified_apk_seed_slugs(category_id);
+        let page_offset = ((page.saturating_sub(1)) as usize) * 8;
+        if page_offset < all_seeds.len() {
+            let existing: HashSet<String> = candidates.iter().map(|r| r.full_name.to_lowercase()).collect();
+            let slice_seeds: Vec<&str> = all_seeds
+                .into_iter()
+                .skip(page_offset)
+                .filter(|s| !existing.contains(&s.to_lowercase()))
+                .take(8)
+                .collect();
+            for group in slice_seeds.chunks(4) {
+                let repo_terms = group
+                    .iter()
+                    .map(|s| format!("repo:{s}"))
+                    .collect::<Vec<_>>()
+                    .join(" ");
+                if let Ok((seed_repos, _)) = query_github_search_once(&repo_terms, api_sort, 1, 10, true, true, token) {
+                    candidates.extend(seed_repos);
+                }
+            }
+        }
+    }
+
+    // Deduplicate, drop known non-APKs (unless forced refresh), and hydrate cache hits immediately at 0ms
+    let mut seen_slugs = HashSet::new();
+    let ttl = Duration::from_secs(21_600);
+    candidates.retain(|r| {
+        let key = r.full_name.to_lowercase();
+        if key.is_empty() || !seen_slugs.insert(key.clone()) {
+            return false;
+        }
+        if is_non_app_sdk_or_list(r) {
+            return false;
+        }
+        if !force_refresh && is_known_non_apk(&key) {
+            return false;
+        }
+        true
+    });
+
+    if !force_refresh {
+        if let Ok(guard) = apk_release_cache().lock() {
+            for r in &mut candidates {
+                if !repo_has_verified_mobile_apk(r) {
+                    if let Some((ts, rel)) = guard.get(&r.full_name.to_lowercase()) {
+                        if ts.elapsed() < ttl && rel.assets.iter().any(|a| a.is_apk) {
+                            r.apk_count = Some(rel.assets.iter().filter(|a| a.is_apk).count() as u32);
+                            r.has_apks = true;
+                            r.latest_release = Some(rel.clone());
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // If search failed / returned empty on page 1, include matching curated verified APK pool
+    let mut used_curated_fallback = false;
+    if candidates.is_empty() && page == 1 {
+        let curated = filter_curated_fallback(curated_android_apks(), trimmed_q, 0, sort);
+        for mut r in curated {
+            if !clean_lang.is_empty()
+                && !r.language.as_deref().map(|l| l.eq_ignore_ascii_case(clean_lang)).unwrap_or(false)
+            {
+                continue;
+            }
+            if seen_slugs.insert(r.full_name.to_lowercase()) {
+                r.has_apks = true;
+                candidates.push(r);
+            }
+        }
+        if !candidates.is_empty() {
+            used_curated_fallback = true;
+        }
+    }
+
+    // 3. Two-stage progressive verification: verify Wave 1 fast, return leftovers for silent Wave 2
+    let clean_tok = sanitize_token(token);
+    let effective_limit = if !clean_tok.is_empty() {
+        max_verify.clamp(10, 25) as usize
+    } else {
+        max_verify.clamp(4, 36) as usize
+    };
+    let unverified_all: Vec<Repository> = candidates
+        .iter()
+        .filter(|r| force_refresh || !repo_has_verified_mobile_apk(r))
+        .cloned()
+        .collect();
+    let wave1_slugs: Vec<String> = unverified_all
+        .iter()
+        .take(effective_limit)
+        .map(|r| r.full_name.clone())
+        .collect();
+    let mut pending_candidates: Vec<Repository> = unverified_all
+        .into_iter()
+        .skip(effective_limit)
+        .take(26)
+        .collect();
+
+    if !wave1_slugs.is_empty() {
+        let verified_map = enrich_android_apks_opts(&wave1_slugs, token, force_refresh);
+        for r in &mut candidates {
+            if let Some(rel) = verified_map.get(&r.full_name.to_lowercase()) {
+                r.apk_count = Some(rel.assets.iter().filter(|a| a.is_apk).count() as u32);
+                r.has_apks = true;
+                r.latest_release = Some(rel.clone());
+            }
+        }
+    }
+
+    // Ensure sparse categories still paint cards in Wave 1 if first 10 were SDKs
+    let verified_count_now = candidates.iter().filter(|r| repo_has_verified_mobile_apk(r)).count();
+    if verified_count_now < 4 && !pending_candidates.is_empty() {
+        let spill_slugs: Vec<String> = pending_candidates.iter().take(10).map(|r| r.full_name.clone()).collect();
+        pending_candidates = pending_candidates.into_iter().skip(10).collect();
+        let spill_map = enrich_android_apks_opts(&spill_slugs, token, force_refresh);
+        for r in &mut candidates {
+            if let Some(rel) = spill_map.get(&r.full_name.to_lowercase()) {
+                r.apk_count = Some(rel.assets.iter().filter(|a| a.is_apk).count() as u32);
+                r.has_apks = true;
+                r.latest_release = Some(rel.clone());
+            }
+        }
+    }
+
+    // 4. STRICT REQUIREMENT: keep IF AND ONLY IF repo has verified mobile APK assets in its release
+    candidates.retain(repo_has_verified_mobile_apk);
+
+    // Final offline safety net only when rate-limited/offline on unfiltered page 1
+    if candidates.is_empty() && page == 1 && is_rate_limit && trimmed_q.is_empty() {
+        candidates = curated_android_apks()
+            .into_iter()
+            .filter(|r| {
+                repo_has_verified_mobile_apk(r)
+                    && (clean_lang.is_empty()
+                        || r.language
+                            .as_deref()
+                            .map(|l| l.eq_ignore_ascii_case(clean_lang))
+                            .unwrap_or(false))
+            })
+            .collect();
+        used_curated_fallback = !candidates.is_empty();
+        pending_candidates.clear();
+    }
+
+    if !trimmed_q.is_empty() {
+        rank_search_results(&mut candidates, trimmed_q);
+    } else if sort == "updated" {
+        candidates.sort_by(|a, b| {
+            let b_key = b.pushed_at.as_str().max(b.updated_at.as_str());
+            let a_key = a.pushed_at.as_str().max(a.updated_at.as_str());
+            b_key.cmp(a_key)
+        });
+    } else {
+        candidates.sort_by(|a, b| b.stargazers_count.cmp(&a.stargazers_count));
+    }
+
+    let seed_total = verified_apk_seed_slugs(category_id).len() as u64;
+    let has_more_pages = !used_curated_fallback
+        && page < 8
+        && (!candidates.is_empty() || !pending_candidates.is_empty() || search_total > (page as u64) * 25 || (page as u64) * 8 < seed_total);
+
+    let out = FetchRepositoriesResult {
+        total_count: search_total.max(candidates.len() as u64),
+        has_more: has_more_pages,
+        repositories: candidates,
+        page,
+        from_cache: used_curated_fallback,
+        is_rate_limit,
+        pending_candidates,
+    };
+    if !out.repositories.is_empty() && !used_curated_fallback && out.pending_candidates.is_empty() {
+        if let Ok(mut guard) = search_cache().lock() {
+            bounded_cache_insert(&mut guard, cache_key, out.clone(), Duration::from_secs(300), 60);
         }
     }
     out

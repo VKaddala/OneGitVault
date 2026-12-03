@@ -44,33 +44,26 @@ const apkSizeMb = fs.existsSync(apkPathForNotes)
 
 const TAG_NAME = IS_ANDROID_ONLY ? `v${ANDROID_VERSION}` : `v${VERSION}`;
 const RELEASE_NAME = IS_ANDROID_ONLY
-  ? `OneGitVault v${ANDROID_VERSION} — Direct APK Downloader, Install Permission Guard, Launch Update Badge & Fast Spotlight Translation`
+  ? `OneGitVault v${ANDROID_VERSION} — Instant Loaded Tabs (SWR + Prefetch), Progressive APK Store, Obsidian Theme & PIN Rooms`
   : `v${VERSION} (Desktop) / v${ANDROID_VERSION} (Android) — Native Core & Workstation Release`;
 
 const ANDROID_RELEASE_BODY = `## 🚀 What's New in OneGitVault Android v${ANDROID_VERSION}
 
-> **OneGitVault is a Spotlighter for Developers — like Reels & Shorts for GitHub open-source repositories, paired with a native Rust core.**
+> **Instant, zero-spinner browsing across Explore, Apps, Spotlight & AI Lab — backed by persistent Stale-While-Revalidate caches, GraphQL batch verification, two-stage progressive APK loading, the Obsidian Slate palette, and PIN-based Co-Watch rooms.**
 
-### 📦 1. Direct HTTPS APK Downloader & Public System \`Downloads\` Export
-- **Replaced Unreliable \`DownloadManager\`**: Stream release APKs directly over HTTPS with a 64 KB buffered pipeline, strict GitHub/CDN redirect host checks, and zero stalled background queues.
-- **Live Progress Card & Cancellation**: Displays real-time MB downloaded, percentage progress bar, verification status, and 1-tap cancel above the bottom navigation bar.
-- **Reliable System \`Downloads\` Save**: Exports downloaded APKs cleanly into Android's public \`Downloads\` folder via \`MediaStore.Downloads\` (Android 10+) with legacy storage fallback on Android 8–9.
-- **Pre-Install Integrity Checks**: Rejects HTML error/login pages, validates ZIP/APK magic headers before saving or prompting install, and verifies SHA-256 digests when provided.
+### ⚡ 1. Instant Loaded Tabs & Zero-Spinner Stale-While-Revalidate (SWR)
+- **Immediate Cached Tab Painting & Silent Refresh**: Reads local \`SecurePrefs\` snapshots for **Explore**, **Apps**, **Trending**, **Spotlight**, and **AI Lab** upfront at launch and tab switch, refreshing stale feeds silently without showing loading bars over visible cards.
+- **Quota-Aware Idle Prefetch**: Waits for the startup tab to settle (\`1.1s\`), checks GitHub Search rate limits, and sequentially pre-warms inactive tabs in the background.
+- **Scoped Top Bar, Pager Adjacency & 50% Look-Ahead**: Scoped \`isRefreshingAny\` strictly to the active tab in \`MainActivity\`, enabled \`HorizontalPager(beyondViewportPageCount = 1)\`, switched **Explore**, **Apps**, and **AI Lab** to **50% viewport look-ahead** pagination, and added Coil app-icon preloading.
 
-### 🔐 2. Interactive Install Permission Guard & Auto-Resume
-- **Manifest Install Permission Fix**: Declared missing \`REQUEST_INSTALL_PACKAGES\` (and \`WRITE_EXTERNAL_STORAGE\` \`maxSdkVersion="28"\` for older devices) so Android recognizes OneGitVault as an authorized app installer source.
-- **Pre-Install Permission Prompt ("Allow & Install")**: \`ApkSecurityAuditDialog\` checks \`canRequestPackageInstalls()\` upfront, explains Android's one-time *"Install unknown apps"* requirement, and keeps the downloaded APK parked safely across Settings navigation.
-- **Automatic Resume on Return**: Granting *"Allow from this source"* in Android Settings returns directly to OneGitVault and launches the package installer automatically via \`ActivityResultContracts.StartActivityForResult\`.
-- **Settings Permission Toggle & Hardened Intent Launch**: Added an **"Install Unknown Apps"** status & grant button in Settings, attached \`ClipData\` read URI grants, and added an \`ACTION_INSTALL_PACKAGE\` fallback.
+### 🏎️ 2. Faster Two-Stage Progressive \`Apps\` Store Verification
+- **Wave 1 -> Silent Wave 2 Pipeline**: Verifies the first batch of uncached candidates (\`10\` repos + sparse-category spillover) upfront so cards render promptly, while appending remaining \`pending_candidates\` silently in Wave 2 with no full-screen spinner.
+- **GraphQL Batching + HEAD \`expanded_assets\` Fast Path**: Batch-verifies up to \`25\` repositories in a single \`POST /graphql\` call when signed in; unauthenticated mode uses a \`0\`-byte \`HEAD\` redirect to grab the latest release tag and parses compact \`expanded_assets\` HTML via a **10-worker** work-stealing pool.
+- **Persistent Disk APK Cache & Non-APK Cache**: Persists verified APK releases (6h TTL) in \`ogv_apk_release_cache_v1\` to warm Rust on startup, paired with a 12h in-memory non-APK cache (\`NON_APK_CACHE\`) to skip redundant checks on SDKs and libraries.
 
-### 🔔 3. Always-On Launch Update Check & Search Bar Badge
-- **Automatic Startup Update Check**: Checks GitHub Releases on every app launch without blocking the UI.
-- **Search Bar Update Pill**: Surfaces a compact emerald **\`v${ANDROID_VERSION}\`** update notification badge directly inside the top Search Bar pill whenever a newer release is detected.
-- **One-Tap Update Dialog**: Tapping the badge opens release notes with a direct **"Download & Install"** button routed through the new streaming downloader & security auditor.
-
-### 🌐 4. Symbol-Only Spotlight Translate & Faster Native Batch Translation
-- **One-Tap Translate Symbol on Spotlight Cards**: Added a compact, icon-only **Translate** button next to \`Details ›\` on every vertical Spotlight card (with inline progress spinner while translating).
-- **Accelerated Rust Batch Translation (\`translate_batch\`)**: Added \`TRANSLATE_AGENT\` with tight timeouts and up to 6 concurrent workers batching paragraphs/fields, speeding up Spotlight card and non-English README translation while keeping fenced code blocks intact.
+### 🎨 3. Storefront Refinement, Obsidian Theme, Search History & PIN Rooms
+- **Obsidian Slate & Dusk Coral Theme**: Calm Obsidian dark palette with Dusk Coral accents and minimalist \`VerifiedApkCard\` storefront layout (icon, name, release badge, compatible \`.apk\` downloads, Info action).
+- **Expanded Android & Mobile Categories + Removable History**: Added **Android**, **Mobile App**, and **Mobile** discovery categories, individual removable search chips (\`×\`) plus Clear History, and random 6-digit numeric Co-Watch Room PINs (\`@handle#PIN\`) synced via GitHub Gists.
 
 ---
 
@@ -81,7 +74,7 @@ const ANDROID_RELEASE_BODY = `## 🚀 What's New in OneGitVault Android v${ANDRO
 
 *Native Android (Kotlin + Jetpack Compose Material 3) powered by \`onegitvault_core\` Rust JNI + Protobuf engine.*
 
-**Full Changelog**: https://github.com/VKaddala/OneGitVault/compare/v3.0.0...v${ANDROID_VERSION}
+**Full Changelog**: https://github.com/VKaddala/OneGitVault/compare/v3.0.1...v${ANDROID_VERSION}
 `;
 
 const RELEASE_BODY = IS_ANDROID_ONLY ? ANDROID_RELEASE_BODY : `## 🚀 What's New in Desktop v${VERSION} & Android v${ANDROID_VERSION}

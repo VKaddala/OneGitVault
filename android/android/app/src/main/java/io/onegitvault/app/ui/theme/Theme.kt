@@ -29,67 +29,80 @@ import androidx.core.view.WindowCompat
 import io.onegitvault.app.data.AppThemeMode
 
 object OgvColors {
-    val Indigo = Color(0xFF6366F1)
-    val Sky = Color(0xFF38BDF8)
+    // Calm Midnight Slate + Dusk Coral signature palette (no purple!)
+    val IbizaPink = Color(0xFFF4606C)
+    val SunsetOrange = Color(0xFFFF9A5A)
+    val DuskSlate = Color(0xFF2C3E50)
+    val DuskCoral = Color(0xFFFD746C)
+    val SunsetGradient = listOf(Color(0xFF2C3E50), Color(0xFFFD746C), Color(0xFFFF9A5A))
+    val DuskGradient = listOf(Color(0xFF2C3E50), Color(0xFFB76263), Color(0xFFFD746C))
+
+    // Eye-pleasing semantic accents
+    val Indigo = Color(0xFFFD746C)
+    val Sky = Color(0xFF64B5F6)
     val Emerald = Color(0xFF34D399)
-    val Amber = Color(0xFFF59E0B)
-    val Rose = Color(0xFFF43F5E)
-    val Violet = Color(0xFFA78BFA)
+    val Amber = Color(0xFFF5A65B)
+    val Rose = Color(0xFFF4606C)
+    val Violet = Color(0xFF7CA7FF)
 }
 
+// Dark Mode: Eye-pleasing Obsidian Slate (#0e131b -> #171f2c) paired with warm Dusk Coral (#fd746c) & Soft Amber
 private val OgvDarkColors = darkColorScheme(
-    primary = Color(0xFF818CF8),
-    onPrimary = Color(0xFF10133A),
-    primaryContainer = Color(0xFF23295E),
-    onPrimaryContainer = Color(0xFFE0E7FF),
-    secondary = Color(0xFF38BDF8),
-    onSecondary = Color(0xFF06253A),
-    secondaryContainer = Color(0xFF10304B),
-    onSecondaryContainer = Color(0xFFE0F2FE),
-    tertiary = Color(0xFFF59E0B),
-    background = Color(0xFF0B0F19),
-    onBackground = Color(0xFFF1F5F9),
-    surface = Color(0xFF0B0F19),
-    onSurface = Color(0xFFF1F5F9),
-    surfaceVariant = Color(0xFF131927),
-    onSurfaceVariant = Color(0xFF94A3B8),
-    surfaceContainerLow = Color(0xFF101522),
-    surfaceContainer = Color(0xFF151C2C),
-    surfaceContainerHigh = Color(0xFF1E273B),
-    outline = Color(0xFF2D374E),
-    outlineVariant = Color(0xFF1E2638),
+    primary = Color(0xFFFD746C),
+    onPrimary = Color(0xFF280909),
+    primaryContainer = Color(0xFF33232B),
+    onPrimaryContainer = Color(0xFFFFDAD6),
+    secondary = Color(0xFFFF9A5A),
+    onSecondary = Color(0xFF2B1300),
+    secondaryContainer = Color(0xFF342720),
+    onSecondaryContainer = Color(0xFFFFE0CA),
+    tertiary = Color(0xFF7CA7FF),
+    background = Color(0xFF0E131B),
+    onBackground = Color(0xFFEEF2F8),
+    surface = Color(0xFF0E131B),
+    onSurface = Color(0xFFEEF2F8),
+    surfaceVariant = Color(0xFF1B2330),
+    onSurfaceVariant = Color(0xFF9AA8BC),
+    surfaceContainerLow = Color(0xFF131924),
+    surfaceContainer = Color(0xFF171F2C),
+    surfaceContainerHigh = Color(0xFF202A3A),
+    outline = Color(0xFF324056),
+    outlineVariant = Color(0xFF232E40),
 )
 
+// AMOLED Mode: Pure #000000 canvas + calm slate charcoal cards
 private val AmoledColors = OgvDarkColors.copy(
     background = Color(0xFF000000),
     surface = Color(0xFF000000),
-    surfaceVariant = Color(0xFF0B0E17),
-    surfaceContainerLow = Color(0xFF080A12),
-    surfaceContainer = Color(0xFF0F131D),
-    surfaceContainerHigh = Color(0xFF171D2B),
+    surfaceVariant = Color(0xFF0E131B),
+    surfaceContainerLow = Color(0xFF090C11),
+    surfaceContainer = Color(0xFF10151E),
+    surfaceContainerHigh = Color(0xFF18202D),
+    outlineVariant = Color(0xFF202B3D),
 )
 
+// Light Mode: Dusk (#2c3e50 deep slate -> #b76263 dusty rose -> #fd746c vibrant coral)
 private val CrispLightColors = lightColorScheme(
-    primary = Color(0xFF4F46E5),
+    primary = Color(0xFF2C3E50),
     onPrimary = Color.White,
-    primaryContainer = Color(0xFFE0E7FF),
-    onPrimaryContainer = Color(0xFF1E1B4B),
-    secondary = Color(0xFF0284C7),
+    primaryContainer = Color(0xFFE0E8F0),
+    onPrimaryContainer = Color(0xFF172330),
+    secondary = Color(0xFFE0524B),
     onSecondary = Color.White,
-    secondaryContainer = Color(0xFFE0F2FE),
-    onSecondaryContainer = Color(0xFF0C4A6E),
-    tertiary = Color(0xFFD97706),
-    background = Color(0xFFF8FAFC),
-    onBackground = Color(0xFF0F172A),
+    secondaryContainer = Color(0xFFFFE4E1),
+    onSecondaryContainer = Color(0xFF5C1E1B),
+    tertiary = Color(0xFFB76263),
+    background = Color(0xFFFBF7F9),
+    onBackground = Color(0xFF1E2936),
     surface = Color(0xFFFFFFFF),
-    onSurface = Color(0xFF0F172A),
-    surfaceVariant = Color(0xFFF1F5F9),
-    onSurfaceVariant = Color(0xFF475569),
-    surfaceContainerLow = Color(0xFFF8FAFC),
+    onSurface = Color(0xFF1E2936),
+    surfaceVariant = Color(0xFFF4ECF0),
+    onSurfaceVariant = Color(0xFF6B535D),
+    surfaceContainerLow = Color(0xFFF8F2F5),
     surfaceContainer = Color(0xFFFFFFFF),
-    surfaceContainerHigh = Color(0xFFEEF2F7),
-    outline = Color(0xFFCBD5E1),
-    outlineVariant = Color(0xFFE2E8F0),
+    surfaceContainerHigh = Color(0xFFF0E5EA),
+    outline = Color(0xFFD5C3CA),
+    outlineVariant = Color(0xFFE9DCE1),
 )
 
 private val OgvTypography = Typography(
@@ -184,10 +197,18 @@ fun OneGitVaultTheme(
     }
 
     val colorScheme = when {
-        themeMode == AppThemeMode.AMOLED -> AmoledColors
         dynamicColor && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S -> {
-            if (darkTheme) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
+            val sys = if (darkTheme) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
+            if (themeMode == AppThemeMode.AMOLED) {
+                sys.copy(
+                    background = Color(0xFF000000),
+                    surface = Color(0xFF000000),
+                )
+            } else {
+                sys
+            }
         }
+        themeMode == AppThemeMode.AMOLED -> AmoledColors
         darkTheme -> OgvDarkColors
         else -> CrispLightColors
     }

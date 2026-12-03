@@ -262,8 +262,12 @@ fun SettingsScreen(
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             Column(modifier = Modifier.weight(1f)) {
-                                Text("Material You Dynamic Color", style = MaterialTheme.typography.bodyLarge)
-                                Text("Adapt accents to your Android wallpaper (Android 12+)", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                Text("System Colors", style = MaterialTheme.typography.bodyLarge)
+                                Text(
+                                    if (state.dynamicColor) "Using Android wallpaper colors (Material You)" else "Using Dusk Coral & Obsidian Slate theme colors",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
                             }
                             Switch(checked = state.dynamicColor, onCheckedChange = onSetDynamicColor)
                         }

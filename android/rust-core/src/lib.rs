@@ -197,6 +197,20 @@ fn handle_action(action: &str, p: &Value) -> Result<Value, String> {
             serde_json::to_value(res).map_err(|e| e.to_string())
         }
 
+        "fetch_verified_apk_apps" => {
+            let res = github_client::fetch_verified_apk_apps(
+                &str_field(p, "category_id", "android-apks"),
+                &str_field(p, "search_query", ""),
+                &str_field(p, "sort", "stars"),
+                &str_field(p, "language", ""),
+                u64_field(p, "page", 1) as u32,
+                bool_field(p, "force_refresh", false),
+                u64_field(p, "max_verify", 12) as u32,
+                &str_field(p, "token", ""),
+            );
+            serde_json::to_value(res).map_err(|e| e.to_string())
+        }
+
         "github_fetch_trending" => {
             let res = github_client::fetch_trending_repositories(
                 &str_field(p, "scope", "apk"),
@@ -391,6 +405,14 @@ fn handle_action(action: &str, p: &Value) -> Result<Value, String> {
             serde_json::to_value(res).map_err(|e| e.to_string())
         }
 
+        "shared_room_resolve_code" => {
+            let gid = shared_vault::resolve_room_input_to_gist_id(
+                &str_field(p, "input", ""),
+                &str_field(p, "token", ""),
+            )?;
+            Ok(json!({ "gist_id": gid }))
+        }
+
         "shared_room_discover" => {
             let rooms = shared_vault::discover_shared_rooms(
                 &str_field(p, "token", ""),
@@ -401,10 +423,20 @@ fn handle_action(action: &str, p: &Value) -> Result<Value, String> {
 
         "check_app_update" => {
             let info = github_client::check_app_update(
-                &str_field(p, "current_version", "3.0.1"),
+                &str_field(p, "current_version", "3.1.0"),
                 &str_field(p, "token", ""),
             )?;
             serde_json::to_value(info).map_err(|e| e.to_string())
+        }
+
+        "warm_apk_release_cache" => {
+            let items: Vec<github_client::DiskApkCacheItem> = p
+                .get("entries")
+                .cloned()
+                .and_then(|v| serde_json::from_value(v).ok())
+                .unwrap_or_default();
+            let loaded = github_client::warm_apk_release_cache(items);
+            Ok(json!({ "loaded": loaded }))
         }
 
         "check_vault_latest_releases" => {
@@ -416,6 +448,16 @@ fn handle_action(action: &str, p: &Value) -> Result<Value, String> {
             let list =
                 github_client::check_vault_latest_releases(&names, &str_field(p, "token", ""));
             Ok(json!({ "releases": list }))
+        }
+
+        "enrich_android_apks" => {
+            let names: Vec<String> = p
+                .get("full_names")
+                .cloned()
+                .and_then(|v| serde_json::from_value(v).ok())
+                .unwrap_or_default();
+            let map = github_client::enrich_android_apks(&names, &str_field(p, "token", ""));
+            Ok(json!({ "releases": map }))
         }
 
         "translate_batch" => {
@@ -687,6 +729,8 @@ mod tests {
             ],
             last_synced_at: None,
             created_at: "2026-12-01T00:00:00Z".into(),
+            room_pin: Some("482915".into()),
+            public_pin: true,
         };
         let merged = shared_vault::merge_shared_room_items(&room);
         assert_eq!(merged.len(), 2);
@@ -813,5 +857,46 @@ mod tests {
         // Normal category browse keeps filters active
         let cat_q = github_client::build_search_query("android-apks", "", 1000, true, false);
         assert!(cat_q.contains("stars:>=1000"));
+
+        // Intelligent query expansion matches compound & spaced repo names ("cap craft" -> capcraft)
+        let spaced = github_client::expand_intelligent_query_terms("cap craft");
+        assert!(spaced.contains("capcraft"));
+        assert!(spaced.contains("cap-craft"));
+
+        let camel = github_client::expand_intelligent_query_terms("CapCraft");
+        assert!(camel.contains("CapCraft"));
+        assert!(camel.contains("cap craft"));
+
+        // Gist comment partner auto-discovery parser extracts ogv-room & ogv://room links cleanly
+        let parsed = shared_vault::parse_all_room_codes_from_text(
+            "OneGitVault Co-Watch joined (@friend): ogv-room:v1:abc123def456ghi7890123",
+        );
+        assert_eq!(parsed, vec!["abc123def456ghi7890123".to_string()]);
+
+        // Room numeric PIN parser & strict APK filter checks
+        assert_eq!(
+            shared_vault::parse_user_pin_input("#482915"),
+            Some((None, "482915".to_string()))
+        );
+        assert_eq!(
+            shared_vault::parse_user_pin_input("@alice#904122"),
+            Some((Some("alice".to_string()), "904122".to_string()))
+        );
+        let pin = shared_vault::generate_random_room_pin();
+        assert_eq!(pin.len(), 6);
+        assert!(pin.chars().all(|c| c.is_ascii_digit()));
+
+        assert!(github_client::is_mobile_apk_asset("NewPipe_v0.27.2.apk", ""));
+        assert!(!github_client::is_mobile_apk_asset("app-bundle.aab", ""));
+        assert!(!github_client::is_mobile_apk_asset("scrcpy-win64.zip", ""));
+        assert!(!github_client::is_mobile_apk_asset("checksums.sha256", ""));
+
+        let warmed = dispatch_action(
+            "warm_apk_release_cache",
+            r#"{"entries":[{"slug":"foo/noapk","has_apk":false,"release":null}]}"#,
+        );
+        let warmed_v: Value = serde_json::from_str(&warmed).unwrap();
+        assert_eq!(warmed_v["ok"], true);
+        assert_eq!(warmed_v["data"]["loaded"], 1);
     }
 }

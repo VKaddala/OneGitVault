@@ -26,9 +26,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import kotlin.random.Random
 import coil.compose.AsyncImage
 import io.onegitvault.app.data.*
 import io.onegitvault.app.ui.MainUiState
@@ -62,7 +64,7 @@ fun VaultScreen(
     onQuickDownloadApk: (ReleaseAsset) -> Unit,
     onOpenAuth: () -> Unit,
     onSelectRoom: (String) -> Unit,
-    onCreateRoom: (String) -> Unit,
+    onCreateRoom: (String, String, Boolean) -> Unit,
     onJoinFriendRoom: (String) -> Unit,
     onPairFriendCode: (String) -> Unit,
     onSyncActiveRoom: () -> Unit,
@@ -79,6 +81,8 @@ fun VaultScreen(
     onScanInstalledApps: (Boolean) -> Unit = {},
     onTrackDiscoveredApps: (List<InstalledAppRepoMatch>) -> Unit = {},
     onRemovePartnerFromRoom: (String) -> Unit = {},
+    onAddBatchToRoom: (List<Repository>, String, String) -> Unit = { _, _, _ -> },
+    onSaveAllRoomReposToVault: () -> Unit = {},
 ) {
     val bookmarkedIds = remember(state.bookmarks) { state.bookmarks.map { it.id }.toHashSet() }
     val context = LocalContext.current
@@ -811,6 +815,7 @@ fun VaultScreen(
             else -> {
                 FriendsSharedRoomsTab(
                     state = state,
+                    onOpenAuth = onOpenAuth,
                     onSelectRoom = onSelectRoom,
                     onCreateRoom = onCreateRoom,
                     onJoinFriendRoom = onJoinFriendRoom,
@@ -819,8 +824,9 @@ fun VaultScreen(
                     onSyncActiveRoom = onSyncActiveRoom,
                     onDiscoverRooms = onDiscoverRooms,
                     onAddSlugToRoom = onAddSlugToRoom,
-                    onAddRepoToRoom = onAddRepoToRoom,
+                    onAddBatchToRoom = onAddBatchToRoom,
                     onRemoveRepoFromRoom = onRemoveRepoFromRoom,
+                    onSaveAllToVault = onSaveAllRoomReposToVault,
                     onDeleteRoom = onDeleteRoom,
                     onOpenRepo = onOpenRepo,
                 )
@@ -1050,16 +1056,18 @@ fun VaultScreen(
 @Composable
 private fun FriendsSharedRoomsTab(
     state: MainUiState,
+    onOpenAuth: () -> Unit,
     onSelectRoom: (String) -> Unit,
-    onCreateRoom: (String) -> Unit,
+    onCreateRoom: (String, String, Boolean) -> Unit,
     onJoinFriendRoom: (String) -> Unit,
     onPairFriendCode: (String) -> Unit,
     onRemovePartner: (String) -> Unit,
     onSyncActiveRoom: () -> Unit,
     onDiscoverRooms: () -> Unit,
     onAddSlugToRoom: (String, String) -> Unit,
-    onAddRepoToRoom: (Repository, String, String, String?) -> Unit,
+    onAddBatchToRoom: (List<Repository>, String, String) -> Unit,
     onRemoveRepoFromRoom: (String) -> Unit,
+    onSaveAllToVault: () -> Unit,
     onDeleteRoom: (String) -> Unit,
     onOpenRepo: (Repository) -> Unit,
 ) {
@@ -1067,8 +1075,8 @@ private fun FriendsSharedRoomsTab(
     var showCreateDialog by remember { mutableStateOf(false) }
     var showJoinDialog by remember { mutableStateOf(false) }
     var showInvitePairDialog by remember { mutableStateOf(false) }
-    var showAddSlugDialog by remember { mutableStateOf(false) }
-    var showVaultPickDialog by remember { mutableStateOf(false) }
+    var showUnifiedAddDialog by remember { mutableStateOf(false) }
+    var showRoomMenu by remember { mutableStateOf(false) }
     var feedFilter by remember { mutableStateOf("all") } // "all" | "both" | "mine" | "friend"
 
     val activeRoom = state.sharedRooms.find { it.id == state.selectedRoomId }
@@ -1093,7 +1101,36 @@ private fun FriendsSharedRoomsTab(
                 .padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 112.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            // Compact Top Room Switcher + Actions Row
+            if (!state.isSignedIn) {
+                Surface(
+                    color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.45f),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.secondary.copy(alpha = 0.4f)),
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        Icon(Icons.Rounded.VpnKey, null, tint = MaterialTheme.colorScheme.secondary, modifier = Modifier.size(18.dp))
+                        Text(
+                            "Connect GitHub so friends automatically see everything you add.",
+                            style = MaterialTheme.typography.bodySmall,
+                            modifier = Modifier.weight(1f),
+                        )
+                        FilledTonalButton(
+                            onClick = onOpenAuth,
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
+                            modifier = Modifier.height(32.dp),
+                        ) {
+                            Text("Sign In", style = MaterialTheme.typography.labelSmall)
+                        }
+                    }
+                }
+            }
+
+            // Streamlined Room Switcher + Create/Join
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -1112,17 +1149,12 @@ private fun FriendsSharedRoomsTab(
                 AssistChip(
                     onClick = { showCreateDialog = true },
                     leadingIcon = { Icon(Icons.Rounded.Add, null, modifier = Modifier.size(16.dp)) },
-                    label = { Text("New Room") },
+                    label = { Text("Create") },
                 )
                 AssistChip(
                     onClick = { showJoinDialog = true },
                     leadingIcon = { Icon(Icons.Rounded.GroupAdd, null, modifier = Modifier.size(16.dp)) },
-                    label = { Text("Join Code") },
-                )
-                AssistChip(
-                    onClick = onDiscoverRooms,
-                    leadingIcon = { Icon(Icons.Rounded.CloudSync, null, modifier = Modifier.size(15.dp)) },
-                    label = { Text("Recover") },
+                    label = { Text("Join") },
                 )
             }
 
@@ -1179,7 +1211,7 @@ private fun FriendsSharedRoomsTab(
                             fontWeight = FontWeight.Bold,
                         )
                         Text(
-                            "Share curated repos & notes peer-to-peer with a friend using unlisted Secret GitHub Gists — zero third-party servers.",
+                            "Create one room and share its QR or link. Anyone who joins auto-links seamlessly — zero back-and-forth code pasting!",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -1198,13 +1230,20 @@ private fun FriendsSharedRoomsTab(
                             ) {
                                 Icon(Icons.Rounded.GroupAdd, null, modifier = Modifier.size(17.dp))
                                 Spacer(Modifier.width(5.dp))
-                                Text("Join Room")
+                                Text("Join Link / QR")
+                            }
+                        }
+                        if (state.isSignedIn) {
+                            TextButton(onClick = onDiscoverRooms) {
+                                Icon(Icons.Rounded.CloudSync, null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text("Recover Past Gist Rooms")
                             }
                         }
                     }
                 }
             } else {
-                // Slim Modern Active Room Card
+                // Simplified Active Room Card
                 Surface(
                     color = MaterialTheme.colorScheme.surfaceContainer,
                     shape = RoundedCornerShape(20.dp),
@@ -1251,10 +1290,11 @@ private fun FriendsSharedRoomsTab(
                                         Text("${activeRoom.myLabel} (${activeRoom.myItems.size})", style = MaterialTheme.typography.labelSmall)
                                     }
                                     if (linkedPartners.isEmpty()) {
-                                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                                            Box(modifier = Modifier.size(7.dp).clip(CircleShape).background(MaterialTheme.colorScheme.outline))
-                                            Text("No friends linked yet", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                        }
+                                        Text(
+                                            text = activeRoom.roomPin?.let { "Room PIN: #$it" } ?: "Tap Room PIN to invite friends",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        )
                                     } else {
                                         linkedPartners.forEach { partner ->
                                             Row(
@@ -1275,42 +1315,64 @@ private fun FriendsSharedRoomsTab(
                             ) {
                                 Icon(Icons.Rounded.Sync, "Sync room", modifier = Modifier.size(18.dp))
                             }
-                            FilledTonalIconButton(
-                                onClick = { showInvitePairDialog = true },
-                                modifier = Modifier.size(34.dp),
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.QrCode2,
-                                    contentDescription = "QR Invite & Add Friends",
-                                    modifier = Modifier.size(18.dp),
-                                )
-                            }
-                            IconButton(
-                                onClick = { onDeleteRoom(activeRoom.id) },
-                                modifier = Modifier.size(34.dp),
-                            ) {
-                                Icon(Icons.Rounded.DeleteOutline, "Remove room", tint = MaterialTheme.colorScheme.error, modifier = Modifier.size(18.dp))
+                            Box {
+                                IconButton(
+                                    onClick = { showRoomMenu = true },
+                                    modifier = Modifier.size(34.dp),
+                                ) {
+                                    Icon(Icons.Rounded.MoreVert, "Room options", modifier = Modifier.size(18.dp))
+                                }
+                                DropdownMenu(expanded = showRoomMenu, onDismissRequest = { showRoomMenu = false }) {
+                                    if (state.mergedRoomRepos.isNotEmpty()) {
+                                        DropdownMenuItem(
+                                            text = { Text("Save All to Vault") },
+                                            leadingIcon = { Icon(Icons.Rounded.BookmarkAdd, null) },
+                                            onClick = {
+                                                showRoomMenu = false
+                                                onSaveAllToVault()
+                                            },
+                                        )
+                                    }
+                                    if (state.isSignedIn) {
+                                        DropdownMenuItem(
+                                            text = { Text("Recover Past Gists") },
+                                            leadingIcon = { Icon(Icons.Rounded.CloudSync, null) },
+                                            onClick = {
+                                                showRoomMenu = false
+                                                onDiscoverRooms()
+                                            },
+                                        )
+                                    }
+                                    DropdownMenuItem(
+                                        text = { Text("Remove Room", color = MaterialTheme.colorScheme.error) },
+                                        leadingIcon = { Icon(Icons.Rounded.DeleteOutline, null, tint = MaterialTheme.colorScheme.error) },
+                                        onClick = {
+                                            showRoomMenu = false
+                                            onDeleteRoom(activeRoom.id)
+                                        },
+                                    )
+                                }
                             }
                         }
 
                         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            FilledTonalButton(
-                                onClick = { showAddSlugDialog = true },
+                            Button(
+                                onClick = { showUnifiedAddDialog = true },
                                 contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
                                 modifier = Modifier.weight(1f),
                             ) {
-                                Icon(Icons.Rounded.AddLink, null, modifier = Modifier.size(16.dp))
+                                Icon(Icons.Rounded.PlaylistAdd, null, modifier = Modifier.size(17.dp))
                                 Spacer(Modifier.width(6.dp))
-                                Text("Add URL / Slug", maxLines = 1)
+                                Text("Add Repos", maxLines = 1)
                             }
-                            OutlinedButton(
-                                onClick = { showVaultPickDialog = true },
+                            FilledTonalButton(
+                                onClick = { showInvitePairDialog = true },
                                 contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
                                 modifier = Modifier.weight(1f),
                             ) {
-                                Icon(Icons.Rounded.Bookmarks, null, modifier = Modifier.size(15.dp))
+                                Icon(Icons.Rounded.Pin, null, modifier = Modifier.size(17.dp))
                                 Spacer(Modifier.width(6.dp))
-                                Text("Pick Vault", maxLines = 1)
+                                Text("Room PIN", maxLines = 1)
                             }
                         }
                     }
@@ -1359,7 +1421,7 @@ private fun FriendsSharedRoomsTab(
                                 style = MaterialTheme.typography.titleSmall,
                             )
                             Text(
-                                "Tap 'Add URL / Slug', 'Pick Vault', or use Co-Watch on any repository card.",
+                                "Tap 'Add Repos' above to batch-pick from Vault or paste a GitHub link.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
@@ -1417,10 +1479,15 @@ private fun FriendsSharedRoomsTab(
                                             }
                                         }
                                     }
-                                    val (badgeText, badgeColor) = when (entry.status) {
-                                        "both" -> "Both" to OgvColors.Emerald
-                                        "mine" -> "Yours" to MaterialTheme.colorScheme.primary
-                                        else -> "@${activeRoom.friendLabel}" to OgvColors.Violet
+                                    val (badgeText, badgeColor) = when {
+                                        entry.status == "both" || entry.contributorCount >= 2 ->
+                                            "Match (${entry.contributorCount})" to OgvColors.Emerald
+                                        entry.inMine -> "You" to MaterialTheme.colorScheme.primary
+                                        else -> {
+                                            val friendName = entry.contributorLabels.firstOrNull { !it.equals(activeRoom.myLabel, true) }
+                                                ?: activeRoom.friendLabel.ifBlank { "Friend" }
+                                            "@$friendName" to OgvColors.Violet
+                                        }
                                     }
                                     Surface(color = badgeColor.copy(alpha = 0.16f), shape = RoundedCornerShape(8.dp)) {
                                         Text(
@@ -1531,8 +1598,17 @@ private fun FriendsSharedRoomsTab(
     if (showInvitePairDialog && activeRoom != null) {
         val myGid = activeRoom.myGistId
         val myCode = myGid?.let { "ogv-room:v1:$it" }
-        val deepLink = myGid?.let { "ogv://room/$it" }
+        val roomPin = activeRoom.roomPin?.takeIf { it.isNotBlank() }
+        val handlePin = roomPin?.let { pin ->
+            val cleanHandle = activeRoom.myLabel.trim().trimStart('@')
+            if (activeRoom.publicPin && cleanHandle.isNotBlank() && !cleanHandle.equals("You", ignoreCase = true)) {
+                "@$cleanHandle#$pin"
+            } else {
+                pin
+            }
+        }
         var pairCodeDraft by remember(activeRoom.id) { mutableStateOf("") }
+        var showManualPair by remember(activeRoom.id) { mutableStateOf(false) }
         val linkedPartners = remember(activeRoom) {
             val list = activeRoom.partners.toMutableList()
             if (activeRoom.friendGistId != null && list.none { it.gistId == activeRoom.friendGistId }) {
@@ -1542,54 +1618,76 @@ private fun FriendsSharedRoomsTab(
         }
         AlertDialog(
             onDismissRequest = { showInvitePairDialog = false },
-            title = { Text("Group Invite, QR & Members") },
+            title = { Text("Room PIN & Members") },
             text = {
                 Column(
                     modifier = Modifier.heightIn(max = 420.dp).verticalScroll(rememberScrollState()),
                     verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
-                    if (myCode != null && deepLink != null) {
-                        Row(
+                    if (myCode != null || roomPin != null) {
+                        Surface(
+                            color = MaterialTheme.colorScheme.surfaceContainerLow,
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                            shape = RoundedCornerShape(14.dp),
                             modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(12.dp),
-                            verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            QrCodeMatrixView(
-                                data = deepLink,
-                                modifier = Modifier.size(104.dp),
-                            )
-                            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                Text("Scan to Join Instantly", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
-                                Text(myCode, style = MaterialTheme.typography.labelSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Column(
+                                modifier = Modifier.padding(14.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                Text("Random Room PIN", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
+                                Text(
+                                    text = if (roomPin != null) "#$roomPin" else "Sync room to assign PIN",
+                                    style = MaterialTheme.typography.headlineMedium,
+                                    fontFamily = FontFamily.Monospace,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                )
+                                if (handlePin != null && handlePin != roomPin) {
+                                    Text(
+                                        text = "Quick Join ID: $handlePin",
+                                        style = MaterialTheme.typography.labelLarge,
+                                        color = MaterialTheme.colorScheme.secondary,
+                                        fontWeight = FontWeight.SemiBold,
+                                    )
+                                }
+                                Text(
+                                    text = "Share this number (or @handle#PIN). Friends type it in Join Room to sync live.",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
                                 Row(
                                     modifier = Modifier.horizontalScroll(rememberScrollState()),
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
                                 ) {
-                                    FilledTonalButton(
-                                        onClick = { ShareHelper.copyText(context, "Room Link", deepLink, "Copied deep link!") },
-                                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
-                                        modifier = Modifier.height(32.dp),
-                                    ) {
-                                        Icon(Icons.Rounded.ContentCopy, null, modifier = Modifier.size(14.dp))
-                                        Spacer(Modifier.width(4.dp))
-                                        Text("Copy", style = MaterialTheme.typography.labelSmall)
+                                    if (handlePin != null) {
+                                        FilledTonalButton(
+                                            onClick = { ShareHelper.copyText(context, "Room PIN", handlePin, "Copied $handlePin!") },
+                                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
+                                            modifier = Modifier.height(34.dp),
+                                        ) {
+                                            Icon(Icons.Rounded.ContentCopy, null, modifier = Modifier.size(14.dp))
+                                            Spacer(Modifier.width(4.dp))
+                                            Text("Copy PIN", style = MaterialTheme.typography.labelSmall)
+                                        }
                                     }
-                                    FilledTonalButton(
-                                        onClick = { ShareHelper.shareQrInviteImage(context, activeRoom.roomName, deepLink, myCode) },
-                                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
-                                        modifier = Modifier.height(32.dp),
-                                    ) {
-                                        Icon(Icons.Rounded.QrCode2, null, modifier = Modifier.size(14.dp))
-                                        Spacer(Modifier.width(4.dp))
-                                        Text("Share QR", style = MaterialTheme.typography.labelSmall, maxLines = 1)
+                                    if (myCode != null) {
+                                        OutlinedButton(
+                                            onClick = { ShareHelper.copyText(context, "Room Token", myCode, "Copied room token!") },
+                                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
+                                            modifier = Modifier.height(34.dp),
+                                        ) {
+                                            Icon(Icons.Rounded.Key, null, modifier = Modifier.size(14.dp))
+                                            Spacer(Modifier.width(4.dp))
+                                            Text("Copy Token", style = MaterialTheme.typography.labelSmall)
+                                        }
                                     }
                                 }
                             }
                         }
                     } else {
                         Text(
-                            "Sign in with GitHub ('gist' scope) to publish your half and generate an invite QR & link.",
+                            "Sign in with GitHub ('gist' scope) to publish this room and generate a live Room PIN.",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -1597,7 +1695,7 @@ private fun FriendsSharedRoomsTab(
 
                     if (linkedPartners.isNotEmpty()) {
                         HorizontalDivider()
-                        Text("Group Members (${linkedPartners.size + 1})", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
+                        Text("Members (${linkedPartners.size + 1})", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
                         Row(
                             horizontalArrangement = Arrangement.spacedBy(6.dp),
                             modifier = Modifier.horizontalScroll(rememberScrollState()),
@@ -1613,94 +1711,230 @@ private fun FriendsSharedRoomsTab(
                         }
                     }
 
-                    HorizontalDivider()
-
-                    OutlinedTextField(
-                        value = pairCodeDraft,
-                        onValueChange = { pairCodeDraft = it },
-                        label = { Text("Add Friend's Code / ogv:// Link") },
-                        placeholder = { Text("ogv-room:v1:... or ogv://room/...") },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth(),
-                        trailingIcon = {
-                            IconButton(
-                                onClick = {
-                                    val cm = context.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as? android.content.ClipboardManager
-                                    val clip = cm?.primaryClip?.getItemAt(0)?.text?.toString()
-                                    val normalized = VaultUtils.extractRoomCodeFromDeepLink(clip) ?: clip
-                                    if (!normalized.isNullOrBlank()) pairCodeDraft = normalized
-                                },
-                            ) {
-                                Icon(Icons.Rounded.ContentPaste, "Paste from clipboard", modifier = Modifier.size(18.dp))
-                            }
-                        },
-                    )
-                    Button(
-                        onClick = {
-                            onPairFriendCode(pairCodeDraft)
-                            showInvitePairDialog = false
-                        },
-                        enabled = pairCodeDraft.isNotBlank(),
-                        modifier = Modifier.fillMaxWidth(),
+                    TextButton(
+                        onClick = { showManualPair = !showManualPair },
+                        contentPadding = PaddingValues(0.dp),
                     ) {
-                        Text("Add Friend to Room")
+                        Text(if (showManualPair) "Hide Enter PIN / Code" else "Enter Friend's Room PIN...")
+                    }
+
+                    if (showManualPair) {
+                        OutlinedTextField(
+                            value = pairCodeDraft,
+                            onValueChange = { pairCodeDraft = it },
+                            label = { Text("Friend's PIN / @user#PIN / Token") },
+                            placeholder = { Text("482915, @friend#482915, or ogv-room:v1:...") },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth(),
+                            trailingIcon = {
+                                IconButton(
+                                    onClick = {
+                                        val cm = context.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as? android.content.ClipboardManager
+                                        val clip = cm?.primaryClip?.getItemAt(0)?.text?.toString()
+                                        val normalized = VaultUtils.extractRoomCodeFromDeepLink(clip) ?: clip
+                                        if (!normalized.isNullOrBlank()) pairCodeDraft = normalized
+                                    },
+                                ) {
+                                    Icon(Icons.Rounded.ContentPaste, "Paste from clipboard", modifier = Modifier.size(18.dp))
+                                }
+                            },
+                        )
+                        Button(
+                            onClick = {
+                                onPairFriendCode(pairCodeDraft)
+                                showInvitePairDialog = false
+                            },
+                            enabled = pairCodeDraft.isNotBlank(),
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Text("Link Friend")
+                        }
                     }
                 }
             },
             confirmButton = {
-                TextButton(onClick = { showInvitePairDialog = false }) { Text("Close") }
+                TextButton(onClick = { showInvitePairDialog = false }) { Text("Done") }
             },
         )
     }
 
-    if (showAddSlugDialog && activeRoom != null) {
+    // Unified Single-Dialog "Add Repos" (Batch pick from Vault OR GitHub URL/slug)
+    if (showUnifiedAddDialog && activeRoom != null) {
+        var modeTab by remember { mutableIntStateOf(if (state.bookmarks.isNotEmpty()) 0 else 1) }
+        var selectedVaultIds by remember { mutableStateOf(setOf<Long>()) }
         var repoSlugDraft by remember { mutableStateOf("") }
-        var repoNoteDraft by remember { mutableStateOf("") }
+        var sharedNoteDraft by remember { mutableStateOf("") }
         AlertDialog(
-            onDismissRequest = { showAddSlugDialog = false },
-            title = { Text("Add Repo to ${activeRoom.roomName}") },
+            onDismissRequest = { showUnifiedAddDialog = false },
+            title = { Text("Add to ${activeRoom.roomName}") },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Column(
+                    modifier = Modifier.heightIn(max = 380.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        FilterChip(
+                            selected = modeTab == 0,
+                            onClick = { modeTab = 0 },
+                            label = { Text("From Vault (${state.bookmarks.size})") },
+                        )
+                        FilterChip(
+                            selected = modeTab == 1,
+                            onClick = { modeTab = 1 },
+                            label = { Text("URL / Slug") },
+                        )
+                    }
+
                     OutlinedTextField(
-                        value = repoSlugDraft,
-                        onValueChange = { repoSlugDraft = it },
-                        label = { Text("owner/repo or github.com URL") },
+                        value = sharedNoteDraft,
+                        onValueChange = { sharedNoteDraft = it },
+                        label = { Text("Optional note for friends") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+
+                    if (modeTab == 0) {
+                        if (state.bookmarks.isEmpty()) {
+                            Text("No bookmarks in Vault yet. Use URL / Slug tab or bookmark any repo first.", style = MaterialTheme.typography.bodySmall)
+                        } else {
+                            Column(
+                                modifier = Modifier
+                                    .weight(1f, fill = false)
+                                    .verticalScroll(rememberScrollState()),
+                                verticalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
+                                state.bookmarks.take(30).forEach { b ->
+                                    val checked = selectedVaultIds.contains(b.id)
+                                    Surface(
+                                        color = if (checked) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f)
+                                        else MaterialTheme.colorScheme.surfaceContainerLow,
+                                        border = BorderStroke(
+                                            1.dp,
+                                            if (checked) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant,
+                                        ),
+                                        shape = MaterialTheme.shapes.medium,
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clickable {
+                                                selectedVaultIds = if (checked) selectedVaultIds - b.id else selectedVaultIds + b.id
+                                            },
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                        ) {
+                                            Checkbox(checked = checked, onCheckedChange = null)
+                                            Column(modifier = Modifier.weight(1f)) {
+                                                Text(b.fullName, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                                b.language?.takeIf { it.isNotBlank() }?.let {
+                                                    Text(it, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    } else {
+                        OutlinedTextField(
+                            value = repoSlugDraft,
+                            onValueChange = { repoSlugDraft = it },
+                            label = { Text("owner/repo or github.com URL") },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                if (modeTab == 0) {
+                    val picked = state.bookmarks.filter { selectedVaultIds.contains(it.id) }
+                    Button(
+                        onClick = {
+                            onAddBatchToRoom(picked, activeRoom.id, sharedNoteDraft)
+                            showUnifiedAddDialog = false
+                        },
+                        enabled = picked.isNotEmpty(),
+                    ) {
+                        Text("Add (${picked.size})")
+                    }
+                } else {
+                    Button(
+                        onClick = {
+                            onAddSlugToRoom(repoSlugDraft, sharedNoteDraft)
+                            showUnifiedAddDialog = false
+                        },
+                        enabled = repoSlugDraft.isNotBlank(),
+                    ) {
+                        Text("Add Repo")
+                    }
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showUnifiedAddDialog = false }) { Text("Cancel") }
+            },
+        )
+    }
+
+    if (showCreateDialog) {
+        var name by remember(showCreateDialog) { mutableStateOf("Weekend Dev Stack") }
+        var roomPin by remember(showCreateDialog) { mutableStateOf(Random.nextInt(100_000, 1_000_000).toString()) }
+        var publicPin by remember(showCreateDialog) { mutableStateOf(true) }
+        AlertDialog(
+            onDismissRequest = { showCreateDialog = false },
+            title = { Text("Create Watch Room") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    OutlinedTextField(
+                        value = name,
+                        onValueChange = { name = it },
+                        label = { Text("Room Name") },
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth(),
                     )
                     OutlinedTextField(
-                        value = repoNoteDraft,
-                        onValueChange = { repoNoteDraft = it },
-                        label = { Text("Optional note for partner") },
+                        value = roomPin,
+                        onValueChange = { raw ->
+                            roomPin = raw.filter { ch -> ch.isDigit() }.take(8)
+                        },
+                        label = { Text("Random Room PIN") },
+                        placeholder = { Text("6-digit number") },
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth(),
+                        trailingIcon = {
+                            IconButton(
+                                onClick = { roomPin = Random.nextInt(100_000, 1_000_000).toString() },
+                            ) {
+                                Icon(Icons.Rounded.Refresh, "Generate new random PIN", modifier = Modifier.size(18.dp))
+                            }
+                        },
                     )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                            Text("Allow Join by Room PIN", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
+                            Text(
+                                "Friends type #$roomPin or @handle#$roomPin in Join Room",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        Switch(checked = publicPin, onCheckedChange = { publicPin = it })
+                    }
                 }
             },
             confirmButton = {
                 Button(
                     onClick = {
-                        onAddSlugToRoom(repoSlugDraft, repoNoteDraft)
-                        showAddSlugDialog = false
+                        val finalPin = if (roomPin.length >= 4) roomPin else Random.nextInt(100_000, 1_000_000).toString()
+                        onCreateRoom(name, finalPin, publicPin)
+                        showCreateDialog = false
                     },
-                    enabled = repoSlugDraft.isNotBlank(),
-                ) { Text("Add Repo") }
-            },
-            dismissButton = { TextButton(onClick = { showAddSlugDialog = false }) { Text("Cancel") } },
-        )
-    }
-
-    if (showCreateDialog) {
-        var name by remember { mutableStateOf("Weekend Dev Stack") }
-        AlertDialog(
-            onDismissRequest = { showCreateDialog = false },
-            title = { Text("Create Shared Watch Room") },
-            text = { OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text("Room Name") }, singleLine = true) },
-            confirmButton = {
-                Button(onClick = {
-                    onCreateRoom(name)
-                    showCreateDialog = false
-                }) { Text("Create & Publish Gist") }
+                ) { Text("Create Room") }
             },
             dismissButton = { TextButton(onClick = { showCreateDialog = false }) { Text("Cancel") } },
         )
@@ -1712,62 +1946,44 @@ private fun FriendsSharedRoomsTab(
             onDismissRequest = { showJoinDialog = false },
             title = { Text("Join Friend's Watch Room") },
             text = {
-                OutlinedTextField(
-                    value = code,
-                    onValueChange = { code = it },
-                    label = { Text("ogv-room:v1:..., ogv://room/..., or Gist URL") },
-                    singleLine = true,
-                    trailingIcon = {
-                        IconButton(
-                            onClick = {
-                                val cm = context.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as? android.content.ClipboardManager
-                                val clip = cm?.primaryClip?.getItemAt(0)?.text?.toString()
-                                val normalized = VaultUtils.extractRoomCodeFromDeepLink(clip) ?: clip
-                                if (!normalized.isNullOrBlank()) code = normalized
-                            },
-                        ) {
-                            Icon(Icons.Rounded.ContentPaste, "Paste room link or code", modifier = Modifier.size(18.dp))
-                        }
-                    },
-                )
-            },
-            confirmButton = {
-                Button(onClick = {
-                    onJoinFriendRoom(code)
-                    showJoinDialog = false
-                }) { Text("Join Room") }
-            },
-            dismissButton = { TextButton(onClick = { showJoinDialog = false }) { Text("Cancel") } },
-        )
-    }
-
-    if (showVaultPickDialog && activeRoom != null) {
-        AlertDialog(
-            onDismissRequest = { showVaultPickDialog = false },
-            title = { Text("Pick from Saved Vault") },
-            text = {
-                Column(modifier = Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    if (state.bookmarks.isEmpty()) {
-                        Text("Bookmark a repository first to pick it here.")
-                    } else {
-                        state.bookmarks.take(20).forEach { b ->
-                            Surface(
-                                color = MaterialTheme.colorScheme.surfaceContainer,
-                                shape = MaterialTheme.shapes.medium,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clickable {
-                                        onAddRepoToRoom(b, activeRoom.id, "", null)
-                                        showVaultPickDialog = false
-                                    },
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(
+                        value = code,
+                        onValueChange = { code = it },
+                        label = { Text("Enter Room PIN or Token") },
+                        placeholder = { Text("482915 or @friend#482915") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                        trailingIcon = {
+                            IconButton(
+                                onClick = {
+                                    val cm = context.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as? android.content.ClipboardManager
+                                    val clip = cm?.primaryClip?.getItemAt(0)?.text?.toString()
+                                    val normalized = VaultUtils.extractRoomCodeFromDeepLink(clip) ?: clip
+                                    if (!normalized.isNullOrBlank()) code = normalized
+                                },
                             ) {
-                                Text(b.fullName, modifier = Modifier.padding(12.dp), style = MaterialTheme.typography.bodyMedium)
+                                Icon(Icons.Rounded.ContentPaste, "Paste Room PIN or code", modifier = Modifier.size(18.dp))
                             }
-                        }
-                    }
+                        },
+                    )
+                    Text(
+                        text = "Supports 6-digit PIN (e.g. 482915), @handle#482915, or full room token.",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
                 }
             },
-            confirmButton = { TextButton(onClick = { showVaultPickDialog = false }) { Text("Close") } },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        onJoinFriendRoom(code)
+                        showJoinDialog = false
+                    },
+                    enabled = code.isNotBlank(),
+                ) { Text("Join & Sync") }
+            },
+            dismissButton = { TextButton(onClick = { showJoinDialog = false }) { Text("Cancel") } },
         )
     }
 }

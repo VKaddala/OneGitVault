@@ -67,6 +67,7 @@ fun DiscoverScreen(
     val activeRepos = if (isTrendingMode) state.trendingRepos else state.discoverRepos
     val activeLoading = if (isTrendingMode) state.trendingLoading else state.discoverLoading
 
+    val currentOnLoadMore by rememberUpdatedState(onLoadMore)
     val shouldLoadMore by remember(
         isTrendingMode,
         state.discoverHasMore,
@@ -82,13 +83,15 @@ fun DiscoverScreen(
                 state.discoverHasMore &&
                 !state.discoverLoading &&
                 !state.discoverLoadingMore &&
-                state.discoverRepos.isNotEmpty() &&
+                state.discoverRepos.size >= 8 &&
+                gridState.canScrollForward &&
                 total > 0 &&
+                (gridState.firstVisibleItemIndex > 0 || lastVisible >= 6) &&
                 lastVisible >= (total / 2).coerceAtLeast(1)
         }
     }
     LaunchedEffect(shouldLoadMore) {
-        if (shouldLoadMore) onLoadMore()
+        if (shouldLoadMore) currentOnLoadMore()
     }
 
     var catExpanded by remember { mutableStateOf(false) }
@@ -132,13 +135,13 @@ fun DiscoverScreen(
                     selected = true,
                     onClick = onClearSearch,
                     leadingIcon = { Icon(Icons.Rounded.Public, null, modifier = Modifier.size(15.dp)) },
-                    label = { Text("Smart Search: \"${state.discoverSearchQuery}\"") },
+                    label = { Text("Global Search: \"${state.discoverSearchQuery}\"") },
                     trailingIcon = { Icon(Icons.Rounded.Close, "Clear search", modifier = Modifier.size(15.dp)) },
                 )
                 AssistChip(
                     onClick = onClearSearch,
                     leadingIcon = { Icon(Icons.Rounded.RestartAlt, null, modifier = Modifier.size(15.dp)) },
-                    label = { Text("Back to Feed") },
+                    label = { Text("Back to Global") },
                 )
             } else if (isTrendingMode) {
                 FilterChip(
@@ -353,17 +356,24 @@ fun DiscoverScreen(
                             )
                             FilledTonalButton(
                                 onClick = {
-                                    if (isTrendingMode) {
-                                        onRefreshTrending()
-                                    } else {
-                                        onClearSearch()
-                                        onSelectPeriod("today")
-                                        onSelectSort("stars")
-                                        onSelectMinStars(0L)
+                                    when {
+                                        isTrendingMode -> onRefreshTrending()
+                                        state.discoverSearchQuery.isNotBlank() -> onClearSearch()
+                                        else -> {
+                                            onSelectPeriod("today")
+                                            onSelectSort("stars")
+                                            onSelectMinStars(0L)
+                                        }
                                     }
                                 },
                             ) {
-                                Text(if (isTrendingMode) "Refresh Trending" else "Reset Filters")
+                                Text(
+                                    when {
+                                        isTrendingMode -> "Refresh Trending"
+                                        state.discoverSearchQuery.isNotBlank() -> "Clear Search"
+                                        else -> "Reset Filters"
+                                    },
+                                )
                             }
                         }
                     }

@@ -5,6 +5,9 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import io.onegitvault.app.data.SecurePrefs
 import coil.Coil
 import coil.ImageLoader
 import coil.decode.GifDecoder
@@ -57,9 +60,21 @@ class MainActivity : ComponentActivity() {
     private val notifPermissionLauncher =
         registerForActivityResult(ActivityResultContracts.RequestPermission()) { }
 
+    companion object {
+        @Volatile
+        private var crashHandlerInstalled = false
+
+        @Volatile
+        private var activeVmRef: java.lang.ref.WeakReference<MainViewModel>? = null
+
+        @Volatile
+        private var previousDefaultHandler: Thread.UncaughtExceptionHandler? = null
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         installSplashScreen()
         super.onCreate(savedInstanceState)
+        installGlobalCrashSafeguard()
         enableEdgeToEdge()
         enableHighRefreshRate()
         configureCoilImageLoader()
@@ -103,6 +118,37 @@ class MainActivity : ComponentActivity() {
         canInstallUnknownAppsState.value = ApkInstaller.canInstallPackages(this)
     }
 
+    private fun installGlobalCrashSafeguard() {
+        activeVmRef = java.lang.ref.WeakReference(viewModel)
+        if (crashHandlerInstalled) return
+        crashHandlerInstalled = true
+        val appCtx = applicationContext
+        previousDefaultHandler = Thread.getDefaultUncaughtExceptionHandler()
+        Thread.setDefaultUncaughtExceptionHandler { thread, throwable ->
+            val summary = buildString {
+                append("${throwable::class.java.simpleName}: ${throwable.message ?: "Unexpected error"}")
+                append("\nThread: ${thread.name}")
+                val trace = throwable.stackTrace
+                    .filter { it.className.startsWith("io.onegitvault") || it.className.contains("compose") || it.className.contains("coil") }
+                    .ifEmpty { throwable.stackTrace.take(5).toList() }
+                    .take(6)
+                trace.forEach { el ->
+                    append("\n  at ${el.className}.${el.methodName}(${el.fileName}:${el.lineNumber})")
+                }
+            }
+            SecurePrefs(appCtx).saveCrashReportSync(summary)
+            val isMainThread = thread == Looper.getMainLooper().thread
+            val vm = activeVmRef?.get()
+            if (!isMainThread && vm != null) {
+                Handler(Looper.getMainLooper()).post {
+                    vm.showRuntimeWarning("Background Action Failed", summary)
+                }
+            } else {
+                previousDefaultHandler?.uncaughtException(thread, throwable)
+            }
+        }
+    }
+
     private fun configureCoilImageLoader() {
         val appCtx = applicationContext
         val loader = ImageLoader.Builder(appCtx)
@@ -117,7 +163,6 @@ class MainActivity : ComponentActivity() {
                     .maxSizeBytes(32L * 1024L * 1024L)
                     .build()
             }
-            .allowRgb565(true)
             .respectCacheHeaders(false)
             .components {
                 add(SvgDecoder.Factory())
@@ -347,7 +392,7 @@ private fun OneGitVaultRoot(
                         isSpotlightActive -> "Search Spotlight..."
                         isVaultActive -> "Filter Vault, notes, #tags..."
                         isAndroidAppsActive -> "Search verified Android APKs..."
-                        else -> "Search repositories, topics, or @user..."
+                        else -> "Search GitHub globally, owner/repo, or @user..."
                     },
                     isSpotlight = isSpotlightActive,
                     isVault = isVaultActive,
@@ -442,7 +487,7 @@ private fun OneGitVaultRoot(
 
                     MainTab.SPOTLIGHT -> SpotlightScreen(
                         state = state,
-                        isActiveTab = state.activeTab == MainTab.SPOTLIGHT,
+                        isActiveTab = state.activeTab == MainTab.SPOTLIGHT && state.detailRepo == null,
                         onSelectKeyword = { viewModel.selectSpotlightKeyword(it) },
                         onPageSettled = viewModel::onSpotlightPageVisible,
                         onOpenRepo = viewModel::openRepoDetail,
@@ -682,6 +727,34 @@ private fun OneGitVaultRoot(
                 }
             },
             onDismiss = { viewModel.setUpdateDialog(false) },
+        )
+    }
+
+    val warningBody = state.runtimeWarningBody
+    if (warningBody != null) {
+        AlertDialog(
+            onDismissRequest = viewModel::dismissRuntimeWarning,
+            icon = { Icon(Icons.Rounded.WarningAmber, null, tint = MaterialTheme.colorScheme.error) },
+            title = { Text(state.runtimeWarningTitle ?: "Unexpected Error") },
+            text = {
+                Text(
+                    text = warningBody,
+                    style = MaterialTheme.typography.bodySmall,
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = viewModel::dismissRuntimeWarning) {
+                    Text("Dismiss")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = {
+                    ShareHelper.copyText(context, "OneGitVault Error", warningBody, "Error details copied")
+                    viewModel.dismissRuntimeWarning()
+                }) {
+                    Text("Copy Details")
+                }
+            },
         )
     }
 }

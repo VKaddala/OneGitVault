@@ -353,6 +353,22 @@ class SecurePrefs(private val context: Context) {
         json.decodeFromString<VaultBackupBundle>(raw)
     }.getOrNull()
 
+    fun saveCrashReportSync(report: String) {
+        runCatching {
+            statePrefs.edit().putString(KEY_LAST_CRASH_REPORT, report.take(3_500)).commit()
+        }
+    }
+
+    fun consumeCrashReport(): String? {
+        return runCatching {
+            val raw = statePrefs.getString(KEY_LAST_CRASH_REPORT, null)?.takeIf { it.isNotBlank() }
+            if (raw != null) {
+                statePrefs.edit().remove(KEY_LAST_CRASH_REPORT).apply()
+            }
+            raw
+        }.getOrNull()
+    }
+
     // ─── Home Screen Widgets Data Sync (preserves exact XML provider keys) ───
     fun saveTrendingWidgetRepos(repos: List<Repository>) {
         if (repos.isEmpty()) return
@@ -423,6 +439,7 @@ class SecurePrefs(private val context: Context) {
         private const val KEY_HISTORY = "view_history_v1"
         private const val KEY_SEARCH_HISTORY = "search_history_v1"
         private const val KEY_TAB_FILTERS = "tab_filters_v1"
+        private const val KEY_LAST_CRASH_REPORT = "last_crash_report_v1"
 
         const val PREFS_OFFLINE_CACHE = "ogv_offline_snapshots"
         private const val MAX_OFFLINE_SNAPSHOTS = 40

@@ -1,4 +1,5 @@
 pub mod ai_lab;
+pub mod cache_brain;
 pub mod curated;
 pub mod github_client;
 pub mod habit;
@@ -6,7 +7,7 @@ pub mod models;
 pub mod readme_parser;
 pub mod shared_vault;
 
-use jni::objects::{JClass, JString, JByteArray};
+use jni::objects::{JClass, JString};
 use jni::sys::{jstring, jbyteArray};
 use jni::JNIEnv;
 use serde::Deserialize;
@@ -243,6 +244,9 @@ fn handle_action(action: &str, p: &Value) -> Result<Value, String> {
                 .and_then(|v| serde_json::from_value(v).ok());
             let full_name = str_field(p, "full_name", "");
             let token = str_field(p, "token", "");
+            if bool_field(p, "force_refresh", false) {
+                github_client::invalidate_bundle_cache(&full_name);
+            }
             let bundle = github_client::fetch_repo_detail_bundle(repo_opt, &full_name, &token)?;
             serde_json::to_value(bundle).map_err(|e| e.to_string())
         }
@@ -470,6 +474,79 @@ fn handle_action(action: &str, p: &Value) -> Result<Value, String> {
             Ok(json!({ "translated": translated, "did_translate": did_translate }))
         }
 
+        "cache_brain_init" => {
+            let dir = str_field(p, "storage_dir", "");
+            let pinned: Vec<u64> = p
+                .get("pinned_repo_ids")
+                .cloned()
+                .and_then(|v| serde_json::from_value(v).ok())
+                .unwrap_or_default();
+            let stats = cache_brain::init_from_dir(&dir, &pinned);
+            serde_json::to_value(stats).map_err(|e| e.to_string())
+        }
+
+        "cache_brain_flush" => {
+            let bytes = cache_brain::flush_if_dirty();
+            Ok(json!({ "bytes": bytes }))
+        }
+
+        "cache_brain_query_local" => {
+            let q = str_field(p, "query", "");
+            let apk_only = bool_field(p, "apk_only", false);
+            let category = str_field(p, "category_id", "all");
+            let lang = str_field(p, "language", "");
+            let limit = u64_field(p, "limit", 30).clamp(1, 100) as usize;
+            let repos = cache_brain::query_local(&q, apk_only, &category, &lang, limit);
+            Ok(json!({ "repositories": repos }))
+        }
+
+        "cache_brain_record_signal" => {
+            let repo: models::Repository = p
+                .get("repo")
+                .cloned()
+                .and_then(|v| serde_json::from_value(v).ok())
+                .unwrap_or_default();
+            let kind = str_field(p, "kind", "view");
+            let tab = str_field(p, "tab", "discover");
+            let category = str_field(p, "category", "all");
+            let stats = cache_brain::record_signal(&repo, &kind, &tab, &category);
+            serde_json::to_value(stats).map_err(|e| e.to_string())
+        }
+
+        "cache_brain_rerank" => {
+            let repos: Vec<models::Repository> = p
+                .get("repositories")
+                .cloned()
+                .and_then(|v| serde_json::from_value(v).ok())
+                .unwrap_or_default();
+            let mode = str_field(p, "mode", "spotlight");
+            let seen: std::collections::HashSet<u64> = p
+                .get("seen_ids")
+                .cloned()
+                .and_then(|v| serde_json::from_value::<Vec<u64>>(v).ok())
+                .unwrap_or_default()
+                .into_iter()
+                .collect();
+            let ranked = cache_brain::rerank_repos(repos, &mode, &seen);
+            Ok(json!({ "repositories": ranked }))
+        }
+
+        "cache_brain_prefetch_plan" => {
+            let plan = cache_brain::get_prefetch_plan();
+            serde_json::to_value(plan).map_err(|e| e.to_string())
+        }
+
+        "cache_brain_stats" => {
+            let stats = cache_brain::get_telemetry();
+            serde_json::to_value(stats).map_err(|e| e.to_string())
+        }
+
+        "cache_brain_clear" => {
+            cache_brain::clear_ephemeral();
+            let stats = cache_brain::get_telemetry();
+            serde_json::to_value(stats).map_err(|e| e.to_string())
+        }
+
         other => Err(format!("Unknown RustCore action: {other}")),
     }
 }
@@ -567,7 +644,7 @@ pub extern "system" fn Java_io_onegitvault_app_rust_RustCore_invoke(
 
 #[no_mangle]
 pub extern "system" fn Java_io_onegitvault_app_rust_RustCore_invokeProto(
-    mut env: JNIEnv,
+    env: JNIEnv,
     _class: JClass,
     payload_array: jni::objects::JByteArray,
 ) -> jbyteArray {
@@ -585,8 +662,15 @@ pub extern "system" fn Java_io_onegitvault_app_rust_RustCore_invokeProto(
         res.encode_to_vec()
     });
 
-    let res_array = env.byte_array_from_slice(&result).expect("Couldn't allocate JNI byte array");
-    res_array.into_raw()
+    match env.byte_array_from_slice(&result) {
+        Ok(arr) => arr.into_raw(),
+        Err(_) => {
+            if env.exception_check().unwrap_or(false) {
+                let _ = env.exception_clear();
+            }
+            std::ptr::null_mut()
+        }
+    }
 }
 
 #[cfg(test)]
@@ -835,10 +919,9 @@ mod tests {
 
     #[test]
     fn username_extractor_and_filterless_search_query_work() {
-        assert_eq!(
-            github_client::extract_possible_github_username("vkaddala").as_deref(),
-            Some("vkaddala")
-        );
+        // Only explicit @handle triggers direct user repo fetch; bare words must hit GitHub Search API
+        assert!(github_client::extract_possible_github_username("vkaddala").is_none());
+        assert!(github_client::extract_possible_github_username("vlc").is_none());
         assert_eq!(
             github_client::extract_possible_github_username("@VKaddala").as_deref(),
             Some("VKaddala")
@@ -847,9 +930,9 @@ mod tests {
         assert!(github_client::extract_possible_github_username("VKaddala/OneGitVault").is_none());
         assert!(github_client::extract_possible_github_username("user:vkaddala").is_none());
 
-        // User search with ignore_filters=true must NOT append topic:android or stars filters
-        let direct_q = github_client::build_search_query("android-apks", "vkaddala", 5000, true, true);
-        assert_eq!(direct_q, "vkaddala");
+        // Search with ignore_filters=true passes clean GitHub Search query with zero filter or nested OR mangling
+        let direct_q = github_client::build_search_query("android-apks", "cap   craft", 5000, true, true);
+        assert_eq!(direct_q, "cap craft");
 
         let at_q = github_client::build_search_query("android-apks", "@vkaddala", 1000, true, true);
         assert_eq!(at_q, "user:vkaddala");
@@ -858,14 +941,104 @@ mod tests {
         let cat_q = github_client::build_search_query("android-apks", "", 1000, true, false);
         assert!(cat_q.contains("stars:>=1000"));
 
-        // Intelligent query expansion matches compound & spaced repo names ("cap craft" -> capcraft)
-        let spaced = github_client::expand_intelligent_query_terms("cap craft");
-        assert!(spaced.contains("capcraft"));
-        assert!(spaced.contains("cap-craft"));
+        // Direct query passes cleanly to GitHub Search API
+        let collapsed = github_client::expand_intelligent_query_terms("  screen   recorder  ");
+        assert_eq!(collapsed, "screen recorder");
 
-        let camel = github_client::expand_intelligent_query_terms("CapCraft");
-        assert!(camel.contains("CapCraft"));
-        assert!(camel.contains("cap craft"));
+        // Spaced compound search variants & owner/repo space-trimming
+        assert_eq!(
+            github_client::compound_fallback_query("one gitvault").as_deref(),
+            Some("onegitvault")
+        );
+        assert_eq!(
+            github_client::compound_fallback_query("one git vault").as_deref(),
+            Some("onegitvault")
+        );
+        assert_eq!(
+            github_client::compound_fallback_query("one gitvault apk").as_deref(),
+            Some("onegitvault apk")
+        );
+        assert_eq!(
+            shared_vault::parse_repo_full_name("VKaddala / OneGitVault").as_deref(),
+            Some("VKaddala/OneGitVault")
+        );
+
+        let mut spaced_candidates = vec![
+            models::Repository {
+                id: 1,
+                name: "GitVault".to_string(),
+                full_name: "MatheusMartinho/GitVault".to_string(),
+                stargazers_count: 15,
+                ..Default::default()
+            },
+            models::Repository {
+                id: 2,
+                name: "OneGitVault".to_string(),
+                full_name: "VKaddala/OneGitVault".to_string(),
+                stargazers_count: 8,
+                ..Default::default()
+            },
+        ];
+        github_client::boost_exact_and_compound_matches(&mut spaced_candidates, "one gitvault");
+        assert_eq!(spaced_candidates[0].full_name, "VKaddala/OneGitVault");
+
+        let mut localsend_candidates = vec![
+            models::Repository {
+                id: 10,
+                name: "LocalSend".to_string(),
+                full_name: "TeacherPinpoint/LocalSend".to_string(),
+                stargazers_count: 3,
+                ..Default::default()
+            },
+            models::Repository {
+                id: 11,
+                name: "localsend".to_string(),
+                full_name: "localsend/localsend".to_string(),
+                stargazers_count: 60_000,
+                ..Default::default()
+            },
+        ];
+        github_client::boost_exact_and_compound_matches(&mut localsend_candidates, "local send");
+        assert_eq!(localsend_candidates[0].full_name, "localsend/localsend");
+
+        assert_eq!(
+            github_client::compound_fallback_query("v lc").as_deref(),
+            Some("vlc")
+        );
+        assert_eq!(
+            github_client::split_spaced_owner_repo("vkaddala / one gitvault"),
+            Some(("vkaddala".to_string(), "onegitvault".to_string()))
+        );
+
+        let mut owner_matched = vec![
+            models::Repository {
+                id: 20,
+                name: "fox-store".to_string(),
+                full_name: "zillazero/fox-store".to_string(),
+                owner: models::RepoOwner { login: "zillazero".to_string(), ..Default::default() },
+                stargazers_count: 100,
+                ..Default::default()
+            },
+            models::Repository {
+                id: 21,
+                name: "client".to_string(),
+                full_name: "Droid-ify/client".to_string(),
+                owner: models::RepoOwner { login: "Droid-ify".to_string(), ..Default::default() },
+                stargazers_count: 2_500,
+                ..Default::default()
+            },
+        ];
+        github_client::boost_exact_and_compound_matches(&mut owner_matched, "droid ify");
+        assert_eq!(owner_matched[0].full_name, "Droid-ify/client");
+
+        // APK asset URLs containing %20 or + whitespace still verify and decode cleanly
+        let html_spaced_apk = r#"
+            <a href="/foo/bar/releases/download/v1.0/My%20Cool%20App.apk">My Cool App.apk</a>
+            <a href="/foo/bar/releases/download/v1.0/App+Universal+Release.apk">App+Universal+Release.apk</a>
+        "#;
+        let parsed_rel = github_client::parse_expanded_assets_apks(html_spaced_apk, "foo/bar", "v1.0");
+        assert_eq!(parsed_rel.assets.len(), 2);
+        assert!(parsed_rel.assets.iter().all(|a| a.is_apk));
 
         // Gist comment partner auto-discovery parser extracts ogv-room & ogv://room links cleanly
         let parsed = shared_vault::parse_all_room_codes_from_text(
@@ -898,5 +1071,114 @@ mod tests {
         let warmed_v: Value = serde_json::from_str(&warmed).unwrap();
         assert_eq!(warmed_v["ok"], true);
         assert_eq!(warmed_v["data"]["loaded"], 1);
+    }
+
+    #[test]
+    fn cache_brain_stage_a_b_c_corpus_index_etag_and_bandit() {
+        let test_dir = std::env::temp_dir().join(format!(
+            "ogv_cb_test_{}",
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_nanos()
+        ));
+        let _ = std::fs::remove_dir_all(&test_dir);
+
+        let make_repo = |id: u64, name: &str, owner: &str, lang: &str, topics: &[&str], stars: u64, has_apk: bool| {
+            models::Repository {
+                id,
+                name: name.to_string(),
+                full_name: format!("{owner}/{name}"),
+                description: Some(format!("{name} fast open source tool in {lang}")),
+                html_url: format!("https://github.com/{owner}/{name}"),
+                stargazers_count: stars,
+                language: Some(lang.to_string()),
+                topics: topics.iter().map(|s| s.to_string()).collect(),
+                has_apks: has_apk,
+                apk_count: if has_apk { Some(1) } else { None },
+                latest_release: if has_apk {
+                    Some(models::LatestRelease {
+                        tag_name: "v1.0.0".to_string(),
+                        name: "v1.0.0".to_string(),
+                        published_at: "2026-12-01T00:00:00Z".to_string(),
+                        html_url: None,
+                        body: None,
+                        assets: vec![models::ReleaseAsset {
+                            id: id * 10,
+                            name: format!("{name}-arm64-v8a.apk"),
+                            size: 1_024_000,
+                            download_count: 100,
+                            browser_download_url: format!("https://github.com/{owner}/{name}/releases/download/v1.0.0/{name}.apk"),
+                            content_type: "application/vnd.android.package-archive".to_string(),
+                            is_apk: true,
+                            ..Default::default()
+                        }],
+                    })
+                } else {
+                    None
+                },
+                ..Default::default()
+            }
+        };
+
+        let rust_repo = make_repo(101, "RustDeskTool", "alice", "Rust", &["cli", "systems", "terminal"], 9_000, false);
+        let apk_repo = make_repo(202, "CapCraft", "bearcraft", "Kotlin", &["android", "media", "video"], 6_500, true);
+        let py_repo = make_repo(303, "PyDataLab", "carol", "Python", &["notebook", "csv"], 12_000, false);
+
+        {
+            let mut brain = cache_brain::CacheBrain::default();
+            brain.load_from_dir(test_dir.clone(), &[101]);
+            brain.ingest(&[rust_repo.clone(), apk_repo.clone(), py_repo.clone()], false, Some(("discover|all", 3, true, 1800)));
+            brain.put_etag_entry(
+                "anon|https://api.github.com/repos/bearcraft/CapCraft".to_string(),
+                "W/\"etag-123\"".to_string(),
+                r#"{"id":202}"#.to_string(),
+                3600,
+            );
+
+            // Stage B: inverted index matches spaced query "cap craft" -> CapCraft, filters APK-only, and suppresses single-word noise
+            let search_hits = brain.query_local_index("cap craft", false, "all", "", 10);
+            assert_eq!(search_hits.first().map(|r| r.id), Some(202));
+            let strict_multi = brain.query_local_index("rust nonexistent", false, "all", "", 10);
+            assert!(strict_multi.is_empty());
+            let apk_hits = brain.query_local_index("", true, "media", "", 10);
+            assert_eq!(apk_hits.len(), 1);
+            assert_eq!(apk_hits[0].id, 202);
+
+            // Stage C: learn positive reward for Kotlin/APK + Android Apps tab, negative skip for Python
+            brain.record_signal(&apk_repo, "apk_download", "android_apps", "media");
+            brain.record_signal(&apk_repo, "save", "android_apps", "media");
+            brain.record_signal(&py_repo, "skip", "spotlight", "all");
+
+            let seen = std::collections::HashSet::from([303u64]);
+            let reranked = brain.rerank_with_bandit(vec![py_repo.clone(), rust_repo.clone(), apk_repo.clone()], "spotlight", &seen);
+            assert_eq!(reranked.first().map(|r| r.id), Some(202));
+            assert_eq!(reranked.last().map(|r| r.id), Some(303));
+
+            let plan = brain.adaptive_prefetch_plan();
+            assert_eq!(plan.ordered_tabs.first().map(String::as_str), Some("android_apps"));
+            assert!(plan.preferred_languages.iter().any(|l| l == "Kotlin"));
+
+            let written = brain.flush().unwrap();
+            assert!(written > 0);
+        }
+
+        // Reload from persisted Protobuf files and verify corpus, ETag, index, and learned weights survived
+        {
+            let mut reloaded = cache_brain::CacheBrain::default();
+            let loaded_count = reloaded.load_from_dir(test_dir.clone(), &[]);
+            assert_eq!(loaded_count, 3);
+            let (etag, body) = reloaded
+                .get_etag_entry("anon|https://api.github.com/repos/bearcraft/CapCraft")
+                .expect("ETag should persist across Protobuf reload");
+            assert_eq!(etag, "W/\"etag-123\"");
+            assert!(body.contains("202"));
+
+            let t = reloaded.telemetry();
+            assert!(t.corpus_repos == 3 && t.indexed_tokens > 0 && t.total_events == 3);
+            assert_eq!(t.pinned_repos, 2); // 101 pinned on init + 202 pinned via save/apk_download
+        }
+
+        let _ = std::fs::remove_dir_all(&test_dir);
     }
 }

@@ -1299,11 +1299,13 @@ fun ZoomableImageViewerDialog(
     var scale by remember(imageUrl) { mutableFloatStateOf(1f) }
     var offsetX by remember(imageUrl) { mutableFloatStateOf(0f) }
     var offsetY by remember(imageUrl) { mutableFloatStateOf(0f) }
+    var loadError by remember(imageUrl) { mutableStateOf(false) }
 
     val fullResRequest = remember(imageUrl) {
         ImageRequest.Builder(context)
             .data(imageUrl)
-            .size(Size.ORIGINAL)
+            .size(2048, 2048)
+            .allowHardware(false)
             .crossfade(false)
             .build()
     }
@@ -1362,20 +1364,25 @@ fun ZoomableImageViewerDialog(
                     },
                 contentAlignment = Alignment.Center,
             ) {
-                AsyncImage(
-                    model = fullResRequest,
-                    contentDescription = title,
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(horizontal = 12.dp, vertical = 68.dp)
-                        .graphicsLayer(
-                            scaleX = scale,
-                            scaleY = scale,
-                            translationX = offsetX,
-                            translationY = offsetY,
-                        ),
-                    contentScale = ContentScale.Fit,
-                )
+                if (loadError) {
+                    Text("Unable to preview image", color = Color.White.copy(alpha = 0.8f), style = MaterialTheme.typography.bodyMedium)
+                } else {
+                    AsyncImage(
+                        model = fullResRequest,
+                        contentDescription = title,
+                        onError = { loadError = true },
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(horizontal = 12.dp, vertical = 68.dp)
+                            .graphicsLayer(
+                                scaleX = scale,
+                                scaleY = scale,
+                                translationX = offsetX,
+                                translationY = offsetY,
+                            ),
+                        contentScale = ContentScale.Fit,
+                    )
+                }
             }
 
             // Top Viewer Bar

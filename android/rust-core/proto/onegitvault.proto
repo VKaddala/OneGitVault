@@ -103,3 +103,52 @@ message JniResponse {
     bytes data = 2;
     optional string error = 3;
 }
+
+// ─── Stage A/B/C On-Device Intelligence & Normalized Corpus Store ───
+message CorpusEntry {
+    Repository repo = 1;
+    uint64 last_seen_ms = 2;
+    uint64 last_engaged_ms = 3;
+    float value_score = 4;
+    bool pinned = 5;
+    uint32 impressions = 6;
+    uint32 verified_hits = 7;
+}
+
+message FeedIndexList {
+    string key = 1;
+    repeated int64 repo_ids = 2;
+    uint64 total_count = 3;
+    bool has_more = 4;
+    uint64 updated_ms = 5;
+    string etag = 6;
+    uint32 adaptive_ttl_secs = 7;
+}
+
+message EtagCacheEntry {
+    string url = 1;
+    string etag = 2;
+    string body_json = 3;
+    uint64 updated_ms = 4;
+    uint32 ttl_secs = 5;
+}
+
+message RepoCorpusStore {
+    uint32 version = 1;
+    repeated CorpusEntry entries = 2;
+    repeated FeedIndexList feeds = 3;
+    repeated EtagCacheEntry etags = 4;
+}
+
+message TasteModelState {
+    uint32 version = 1;
+    repeated float weights = 2;
+    map<string, uint32> lang_counts = 3;
+    map<string, uint32> tab_counts = 4;
+    map<string, uint32> category_counts = 5;
+    map<string, uint32> topic_counts = 6;
+    uint64 last_decay_ms = 7;
+    uint32 total_events = 8;
+    uint32 total_etags_saved = 9;
+    uint32 total_coalesced_hits = 10;
+}

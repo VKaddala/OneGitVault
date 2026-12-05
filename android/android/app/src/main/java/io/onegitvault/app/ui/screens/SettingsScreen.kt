@@ -27,6 +27,7 @@ import coil.compose.AsyncImage
 import io.onegitvault.app.BuildConfig
 import io.onegitvault.app.data.*
 import io.onegitvault.app.ui.MainUiState
+import io.onegitvault.app.ui.components.MarkdownRenderer
 import io.onegitvault.app.ui.theme.OgvColors
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
@@ -422,6 +423,31 @@ fun SettingsScreen(
 
                         HorizontalDivider()
 
+                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            val stats = state.cacheBrainStats
+                            Text("Self-Learning Cache Engine (Protobuf)", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
+                            Text(
+                                "Indexed ${stats.corpusRepos} repos · ${stats.indexedTokens} index tokens · ${stats.verifiedApkRepos} verified APKs · ${stats.pinnedRepos} pinned",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                            Text(
+                                "Saved ${stats.totalEtagsSaved} requests via ETag 304 · ${stats.totalCoalescedHits} coalesced hits · ${stats.totalEvents} taste updates",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = OgvColors.Emerald,
+                            )
+                            if (stats.topLanguages.isNotEmpty() || stats.topTopics.isNotEmpty()) {
+                                val learned = (stats.topLanguages + stats.topTopics).distinct().take(5).joinToString(" · ")
+                                Text(
+                                    "Learned affinities: $learned",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.primary,
+                                )
+                            }
+                        }
+
+                        HorizontalDivider()
+
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.SpaceBetween,
@@ -494,7 +520,18 @@ fun SettingsScreen(
                                     Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                         Text("Update v${state.updateInfo.latestVersion} Ready", style = MaterialTheme.typography.titleSmall, color = OgvColors.Emerald)
                                         if (state.updateInfo.releaseBody.isNotBlank()) {
-                                            Text(state.updateInfo.releaseBody.take(300), style = MaterialTheme.typography.bodySmall)
+                                            val previewMd = remember(state.updateInfo.releaseBody) {
+                                                state.updateInfo.releaseBody
+                                                    .trim()
+                                                    .lines()
+                                                    .take(8)
+                                                    .joinToString("\n")
+                                            }
+                                            MarkdownRenderer(
+                                                markdown = previewMd,
+                                                repoFullName = "VKaddala/OneGitVault",
+                                                defaultBranch = "main",
+                                            )
                                         }
                                         Button(onClick = { onInstallUpdate(state.updateInfo) }, modifier = Modifier.fillMaxWidth()) {
                                             Icon(Icons.Rounded.SystemUpdate, null, modifier = Modifier.size(18.dp))

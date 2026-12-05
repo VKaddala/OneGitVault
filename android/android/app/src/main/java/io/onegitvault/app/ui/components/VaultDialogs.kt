@@ -858,7 +858,7 @@ fun AppUpdateReadyDialog(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .heightIn(max = 320.dp)
+                    .heightIn(max = 380.dp)
                     .verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
@@ -888,10 +888,10 @@ fun AppUpdateReadyDialog(
                     }
                 }
                 if (updateInfo.releaseBody.isNotBlank()) {
-                    Text(
-                        text = updateInfo.releaseBody.trim(),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    MarkdownRenderer(
+                        markdown = updateInfo.releaseBody.trim(),
+                        repoFullName = "VKaddala/OneGitVault",
+                        defaultBranch = "main",
                     )
                 } else {
                     Text(

@@ -70,12 +70,35 @@ fun AndroidAppsScreen(
         }
     }
 
-    LaunchedEffect(gridState, displayedRepos.size, state.androidHasMore, state.androidLoading, state.androidLoadingMore) {
-        snapshotFlow {
+    val currentOnLoadMore by rememberUpdatedState(onLoadMore)
+    val shouldLoadMore by remember(
+        displayedRepos.size,
+        state.androidHasMore,
+        state.androidLoading,
+        state.androidLoadingMore,
+    ) {
+        derivedStateOf {
             val info = gridState.layoutInfo
             val lastVisible = info.visibleItemsInfo.lastOrNull()?.index ?: -1
-            lastVisible to info.totalItemsCount
-        }.collect { (lastVisible, total) ->
+            val total = info.totalItemsCount
+            state.androidHasMore &&
+                !state.androidLoading &&
+                !state.androidLoadingMore &&
+                displayedRepos.size >= 6 &&
+                gridState.canScrollForward &&
+                total > 0 &&
+                (gridState.firstVisibleItemIndex > 0 || lastVisible >= 6) &&
+                lastVisible >= (total / 2).coerceAtLeast(1)
+        }
+    }
+    LaunchedEffect(shouldLoadMore) {
+        if (shouldLoadMore) currentOnLoadMore()
+    }
+
+    LaunchedEffect(gridState, displayedRepos.size) {
+        snapshotFlow {
+            gridState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: -1
+        }.collect { lastVisible ->
             // Preload next 6 app icons ahead of viewport scroll
             if (lastVisible >= 0 && displayedRepos.isNotEmpty()) {
                 val repoStart = (lastVisible - 1).coerceAtLeast(0)
@@ -90,15 +113,6 @@ fun AndroidAppsScreen(
                         )
                     }
                 }
-            }
-            if (
-                state.androidHasMore &&
-                !state.androidLoading &&
-                !state.androidLoadingMore &&
-                total > 0 &&
-                lastVisible >= (total / 2).coerceAtLeast(1)
-            ) {
-                onLoadMore()
             }
         }
     }

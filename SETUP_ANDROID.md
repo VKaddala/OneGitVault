@@ -16,11 +16,16 @@ OneGitVault for Android (`io.onegitvault.app`, `v3.1.0` / `versionCode 12`) is b
 
 ### Key Engineering Highlights
 - **Native Rust Core (`android/rust-core`)**:
-  - Handles GitHub REST, GraphQL batch verification, unauthenticated web HTML fallbacks (`HEAD` redirect -> `/expanded_assets/{tag}`, raw READMEs), deterministic README parsing (`readme_parser.rs`), Co-Watch Gist room merging (`shared_vault.rs`), AI Lab suite/boilerplate generation (`ai_lab.rs`), curated category pools (`curated.rs`), and Dev DNA streaks (`habit.rs`).
+  - Handles GitHub REST (direct Best Match global search & `@handle`-only user lookup), GraphQL batch verification, unauthenticated web HTML fallbacks (`HEAD` redirect -> `/expanded_assets/{tag}`, raw READMEs with parallel fallbacks), deterministic README parsing (`readme_parser.rs`), Co-Watch Gist room merging (`shared_vault.rs`), AI Lab suite/boilerplate generation (`ai_lab.rs`), curated category pools (`curated.rs`), and Dev DNA streaks (`habit.rs`).
+  - **Self-Learning Cache Engine (`cache_brain.rs`)**:
+    - **Stage A — Stability & Half the Requests**: Single-flight `GET` request coalescing (`Condvar`), persistent HTTP `ETag` (`If-None-Match` -> `304 Not Modified`), adaptive volatility TTLs (`12m` search, `20m` default, `45m` all-time Explore, `2h` verified APKs), and normalized Protobuf stores (`ogv_corpus_v1.pb`, `ogv_taste_v1.pb`) with atomic writes and value-based LRFU eviction (preserving pinned/vaulted repos).
+    - **Stage B — Self-Indexing**: In-memory inverted keyword/tag index (`InvertedIndex`) delivering `0 ms` pre-fill for Search and Apps category switches plus offline/rate-limited fallback ahead of curated pools.
+    - **Stage C — Self-Learning Model**: 256-dim hashed `f32` Taste Vector (`0.96`/day decay) trained on implicit UI signals (`skip`, `view`, `detail_open`, `translate`, `save`, `star`, `apk_download`, `cowatch`), powering UCB Bandit re-ranking on Spotlight & Explore feeds, owner diversity guards, and habit-ordered idle tab prefetching.
   - Compiled with LTO & symbol stripping (`opt-level = "z"`) for `arm64-v8a`, `armeabi-v7a`, and `x86_64`.
 - **Fast, Low-Spinner Compose UI (`android/android`)**:
-  - Persistent Stale-While-Revalidate (`SWR`) feed snapshots and verified APK disk cache (`SecurePrefs`: `ogv_feed_cache_v1`, `ogv_apk_release_cache_v1`) warmed on startup.
-  - Quota-aware idle tab pre-warming, active-tab-scoped progress indicators, `HorizontalPager(beyondViewportPageCount = 1)`, 50% scroll look-ahead pagination, and Coil app-icon preloading.
+  - Persistent Stale-While-Revalidate (`SWR`) feed snapshots (`ogv_feed_cache_v1`), verified APK disk cache (`ogv_apk_release_cache_v1`), and the Rust Protobuf corpus warmed on startup.
+  - Auto-switching Explore searches to unfiltered **Global** mode, `10s` non-blocking README timeout with delayed `Retry`, formatted `MarkdownRenderer` release-notes dialog, and live Cache Engine telemetry inside **Settings -> Storage & App Engine**.
+  - Quota-aware habit-ordered idle tab pre-warming, active-tab-scoped progress indicators, `HorizontalPager(beyondViewportPageCount = 1)`, 50% scroll look-ahead pagination, and Coil app-icon preloading.
   - Two-stage progressive `Apps` store verification (Wave 1 fast render + silent Wave 2 fill), streaming HTTPS `.apk` downloads to system `Downloads`, pre-install SHA-256 & APK signer audit, and automatic `REQUEST_INSTALL_PACKAGES` permission resume (`ApkInstaller.kt`).
   - Edge-to-edge Material 3 theming (`Obsidian Slate`, `AMOLED`, `Light`, Material You dynamic colors), encrypted PAT storage (Android Keystore AES-256-GCM), `WorkManager` 6-hour Release Radar, and Home Screen Widgets.
 
@@ -160,12 +165,13 @@ node scripts/publish-release.cjs --android
 OneGitVault/
 ├── android/
 │   ├── rust-core/                                  # Native Rust engine (Edition 2021)
-│   │   ├── proto/onegitvault.proto                 # JNI / Protobuf schemas
+│   │   ├── proto/onegitvault.proto                 # JNI / Protobuf schemas (DTOs + RepoCorpusStore / TasteModelState)
 │   │   ├── Cargo.toml                              # prost, ureq, serde, jni, protoc-bin-vendored
 │   │   ├── build.rs                                # Rust Protobuf codegen
 │   │   └── src/
 │   │       ├── lib.rs                              # JNI entrypoints (invoke / invokeProto), action router & tests
-│   │       ├── github_client.rs                    # REST, GraphQL batching, HEAD+expanded_assets web verification, update checks
+│   │       ├── github_client.rs                    # Single-flight + ETag REST, GraphQL batching, Best Match search, web fallbacks
+│   │       ├── cache_brain.rs                      # Stage A/B/C Protobuf corpus, inverted index, 256-dim Taste Vector & UCB Bandit
 │   │       ├── curated.rs                          # Android/APK/Explore/AI category metadata & offline curated pools
 │   │       ├── shared_vault.rs                     # PIN-based Co-Watch Gist room sync & merge
 │   │       ├── ai_lab.rs                           # MCP artifact generator, red-team suite generator & SSRF probe validator
@@ -186,12 +192,12 @@ OneGitVault/
 │                       ├── TrendingWidgetProvider.kt / VaultReleaseWidgetProvider.kt
 │                       ├── VaultReleaseWorker.kt   # 6-hour WorkManager release radar check
 │                       ├── data/                   # ApkInstaller, Models, QrCodeUtil, SecurePrefs, ShareHelper, VaultUtils
-│                       ├── rust/                   # RustCore (JNI bindings) & NativeRepository (SWR & APK cache bridge)
+│                       ├── rust/                   # RustCore (JNI bindings) & NativeRepository (adaptive SWR & CacheBrain bridge)
 │                       └── ui/
-│                           ├── MainViewModel.kt    # StateFlow store, SWR hydration, Wave 1/Wave 2, idle prefetch
+│                           ├── MainViewModel.kt    # StateFlow store, SWR hydration, 0ms local pre-fill, Bandit & habit prefetch
 │                           ├── theme/Theme.kt      # Obsidian Slate, Dusk Coral, AMOLED, Light & Material You themes
-│                           ├── components/         # MarkdownRenderer, SharedComponents, VaultDialogs
-│                           └── screens/            # Discover, AndroidApps, Trending, Spotlight, AiLab, Vault, RepoDetail, Settings, GitHubAuth
+│                           ├── components/         # MarkdownRenderer (12KB split), SharedComponents, VaultDialogs (Markdown update notes)
+│                           └── screens/            # Discover, AndroidApps, Trending, Spotlight, AiLab, Vault, RepoDetail, Settings (Cache Engine telemetry), GitHubAuth
 ├── scripts/publish-release.cjs                     # GitHub release creator & asset uploader
 └── README.md
 ```

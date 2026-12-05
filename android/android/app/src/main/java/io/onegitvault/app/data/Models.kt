@@ -505,3 +505,28 @@ data class ApkDownloadState(
     val statusText: String = "Connecting...",
     val isActive: Boolean = true,
 )
+
+@Immutable
+@Serializable
+data class CacheBrainTelemetry(
+    @SerialName("corpus_repos") val corpusRepos: Int = 0,
+    @SerialName("pinned_repos") val pinnedRepos: Int = 0,
+    @SerialName("verified_apk_repos") val verifiedApkRepos: Int = 0,
+    @SerialName("indexed_tokens") val indexedTokens: Int = 0,
+    @SerialName("cached_feeds") val cachedFeeds: Int = 0,
+    @SerialName("cached_etags") val cachedEtags: Int = 0,
+    @SerialName("total_events") val totalEvents: Int = 0,
+    @SerialName("total_etags_saved") val totalEtagsSaved: Int = 0,
+    @SerialName("total_coalesced_hits") val totalCoalescedHits: Int = 0,
+    @SerialName("top_languages") val topLanguages: List<String> = emptyList(),
+    @SerialName("top_topics") val topTopics: List<String> = emptyList(),
+    @SerialName("prefetch_order") val prefetchOrder: List<String> = emptyList(),
+    @SerialName("storage_bytes") val storageBytes: Long = 0L,
+)
+
+@Serializable
+data class AdaptivePrefetchPlan(
+    @SerialName("ordered_tabs") val orderedTabs: List<String> = emptyList(),
+    @SerialName("preferred_topics") val preferredTopics: List<String> = emptyList(),
+    @SerialName("preferred_languages") val preferredLanguages: List<String> = emptyList(),
+)

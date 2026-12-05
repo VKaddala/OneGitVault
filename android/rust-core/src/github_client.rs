@@ -1,3 +1,4 @@
+use crate::cache_brain;
 use crate::curated::{
     apk_categories, curated_android_apks, curated_eval_repos, curated_global_repos,
     curated_mcp_repos, explore_categories, is_mcp_repository, verified_apk_seed_slugs,
@@ -11,7 +12,7 @@ use crate::readme_parser::parse_readme_summary;
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
 use std::io::Read;
-use std::sync::{Mutex, OnceLock};
+use std::sync::{Arc, Condvar, Mutex, OnceLock};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 const BASE_API: &str = "https://api.github.com";
@@ -20,6 +21,7 @@ const PERSONAL_GIST_FILENAME: &str = "onegitvault-bookmarks.json";
 const PERSONAL_GIST_DESC: &str = "OneGitVault Bookmarks — synced automatically";
 
 static SHARED_AGENT: OnceLock<ureq::Agent> = OnceLock::new();
+static DETAIL_AGENT: OnceLock<ureq::Agent> = OnceLock::new();
 static WEB_AGENT: OnceLock<ureq::Agent> = OnceLock::new();
 static TRANSLATE_AGENT: OnceLock<ureq::Agent> = OnceLock::new();
 static SEARCH_CACHE: OnceLock<Mutex<HashMap<String, (Instant, FetchRepositoriesResult)>>> = OnceLock::new();
@@ -141,6 +143,15 @@ fn shared_agent() -> &'static ureq::Agent {
     })
 }
 
+fn detail_agent() -> &'static ureq::Agent {
+    DETAIL_AGENT.get_or_init(|| {
+        ureq::AgentBuilder::new()
+            .timeout_connect(Duration::from_secs(4))
+            .timeout(Duration::from_secs(7))
+            .build()
+    })
+}
+
 fn translate_agent() -> &'static ureq::Agent {
     TRANSLATE_AGENT.get_or_init(|| {
         ureq::AgentBuilder::new()
@@ -158,9 +169,9 @@ fn bundle_cache() -> &'static Mutex<HashMap<String, (Instant, RepoDetailBundle)>
     BUNDLE_CACHE.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
-fn invalidate_bundle_cache(slug: &str) {
+pub fn invalidate_bundle_cache(slug: &str) {
     if let Ok(mut guard) = bundle_cache().lock() {
-        guard.remove(&slug.to_lowercase());
+        guard.remove(&slug.trim().to_lowercase());
     }
 }
 
@@ -185,10 +196,56 @@ pub fn encode_q(raw: &str) -> String {
 }
 
 pub fn github_get_json(url: &str, token: &str) -> Result<(u16, serde_json::Value), String> {
-    let agent = build_agent();
-    let clean = sanitize_token(token);
+    struct InFlightSlot {
+        result: Mutex<Option<Result<(u16, serde_json::Value), String>>>,
+        cvar: Condvar,
+    }
+    static IN_FLIGHT_GETS: OnceLock<Mutex<HashMap<String, Arc<InFlightSlot>>>> = OnceLock::new();
 
-    let send_once = |auth_header: Option<String>| -> Result<(u16, serde_json::Value), String> {
+    let clean = sanitize_token(token);
+    let mut tok_hash: u64 = 0xcbf29ce484222325;
+    for &b in clean.as_bytes() {
+        tok_hash ^= b as u64;
+        tok_hash = tok_hash.wrapping_mul(0x100000001b3);
+    }
+    let flight_key = if clean.is_empty() {
+        format!("anon|{url}")
+    } else {
+        format!("tok:{tok_hash:016x}|{url}")
+    };
+
+    // Single-Flight Coalescing: share active request if identical GET is already in progress
+    let map_lock = IN_FLIGHT_GETS.get_or_init(|| Mutex::new(HashMap::new()));
+    let (slot, is_leader) = {
+        let mut guard = map_lock.lock().map_err(|_| "in-flight mutex poisoned".to_string())?;
+        if let Some(existing) = guard.get(&flight_key) {
+            (Arc::clone(existing), false)
+        } else {
+            let created = Arc::new(InFlightSlot {
+                result: Mutex::new(None),
+                cvar: Condvar::new(),
+            });
+            guard.insert(flight_key.clone(), Arc::clone(&created));
+            (created, true)
+        }
+    };
+
+    if !is_leader {
+        let mut res_guard = slot.result.lock().map_err(|_| "slot lock poisoned".to_string())?;
+        while res_guard.is_none() {
+            res_guard = slot.cvar.wait(res_guard).map_err(|_| "cvar wait poisoned".to_string())?;
+        }
+        cache_brain::record_coalesced_hit();
+        return res_guard
+            .clone()
+            .unwrap_or_else(|| Err("coalesced call missing result".to_string()));
+    }
+
+    let agent = build_agent();
+    let allow_etag = !url.ends_with("/rate_limit");
+    let etag_key = flight_key.clone();
+
+    let exec_http = |auth_header: Option<String>, use_etag: bool| -> Result<(u16, serde_json::Value), String> {
         let mut req = agent
             .get(url)
             .set("Accept", "application/vnd.github.v3+json")
@@ -196,33 +253,85 @@ pub fn github_get_json(url: &str, token: &str) -> Result<(u16, serde_json::Value
         if let Some(auth) = auth_header {
             req = req.set("Authorization", &auth);
         }
-        match req.call() {
-            Ok(resp) => {
-                let status = resp.status();
-                let val = resp.into_json::<serde_json::Value>().unwrap_or_default();
-                Ok((status, val))
+        let cached_pair = if use_etag { cache_brain::get_etag(&etag_key) } else { None };
+        if let Some((ref etag, _)) = cached_pair {
+            req = req.set("If-None-Match", etag);
+        }
+        let handle_ok = |resp: ureq::Response| -> Result<(u16, serde_json::Value), String> {
+            let status = resp.status();
+            if status == 304 {
+                if let Some((_, ref cached_body)) = cached_pair {
+                    if let Ok(parsed) = serde_json::from_str::<serde_json::Value>(cached_body) {
+                        cache_brain::record_etag_saved();
+                        return Ok((200, parsed));
+                    }
+                }
+                return Ok((304, serde_json::Value::Null));
             }
+            let resp_etag = resp
+                .header("ETag")
+                .or_else(|| resp.header("etag"))
+                .map(|s| s.to_string());
+            let body_str = read_bounded_utf8(resp, 2 * 1024 * 1024);
+            let val = serde_json::from_str::<serde_json::Value>(&body_str).unwrap_or_default();
+            if (200..300).contains(&status) && use_etag {
+                if let Some(et) = resp_etag {
+                    cache_brain::put_etag(etag_key.clone(), et, body_str, 3_600);
+                }
+            }
+            Ok((status, val))
+        };
+        match req.call() {
+            Ok(resp) => handle_ok(resp),
             Err(ureq::Error::Status(status, resp)) => {
-                let val = resp.into_json::<serde_json::Value>().unwrap_or_default();
+                if status == 304 {
+                    if let Some((_, ref cached_body)) = cached_pair {
+                        if let Ok(parsed) = serde_json::from_str::<serde_json::Value>(cached_body) {
+                            cache_brain::record_etag_saved();
+                            return Ok((200, parsed));
+                        }
+                    }
+                    return Ok((304, serde_json::Value::Null));
+                }
+                let body_str = read_bounded_utf8(resp, 256 * 1024);
+                let val = serde_json::from_str::<serde_json::Value>(&body_str).unwrap_or_default();
                 Ok((status, val))
             }
             Err(e) => Err(e.to_string()),
         }
     };
 
-    if clean.is_empty() {
-        return send_once(None);
-    }
-
-    let (status, val) = send_once(Some(format!("token {clean}")))?;
-    if status == 401 {
-        let (s2, v2) = send_once(Some(format!("Bearer {clean}")))?;
-        if s2 == 401 {
-            return send_once(None);
+    let fetch_with_auth = || -> Result<(u16, serde_json::Value), String> {
+        let send_conditional = |auth: Option<String>| -> Result<(u16, serde_json::Value), String> {
+            let res = exec_http(auth.clone(), allow_etag)?;
+            if res.0 == 304 {
+                return exec_http(auth, false);
+            }
+            Ok(res)
+        };
+        if clean.is_empty() {
+            return send_conditional(None);
         }
-        return Ok((s2, v2));
+        let (status, val) = send_conditional(Some(format!("token {clean}")))?;
+        if status == 401 {
+            let (s2, v2) = send_conditional(Some(format!("Bearer {clean}")))?;
+            if s2 == 401 {
+                return send_conditional(None);
+            }
+            return Ok((s2, v2));
+        }
+        Ok((status, val))
+    };
+
+    let final_res = fetch_with_auth();
+    if let Ok(mut guard) = map_lock.lock() {
+        guard.remove(&flight_key);
     }
-    Ok((status, val))
+    if let Ok(mut res_guard) = slot.result.lock() {
+        *res_guard = Some(final_res.clone());
+        slot.cvar.notify_all();
+    }
+    final_res
 }
 
 fn read_bounded_utf8(resp: ureq::Response, max_bytes: u64) -> String {
@@ -362,20 +471,20 @@ fn map_raw_repo(mut r: Repository, force_apk: bool) -> Repository {
 
 pub fn extract_possible_github_username(raw: &str) -> Option<String> {
     let trimmed = raw.trim();
-    if trimmed.is_empty() || trimmed.contains(' ') || trimmed.contains(':') || trimmed.contains('/') {
-        return None;
-    }
-    let handle = trimmed.strip_prefix('@').unwrap_or(trimmed);
-    if handle.is_empty() || handle.len() > 39 {
-        return None;
-    }
-    if handle.starts_with('-') || handle.ends_with('-') || handle.contains("--") {
-        return None;
-    }
-    if handle
-        .bytes()
-        .all(|b| b.is_ascii_alphanumeric() || b == b'-')
+    // Require explicit @ prefix so normal keyword searches like "music" or "vlc" hit GitHub Search API
+    let handle = trimmed.strip_prefix('@')?;
+    if handle.is_empty()
+        || handle.len() > 39
+        || handle.contains(' ')
+        || handle.contains(':')
+        || handle.contains('/')
+        || handle.starts_with('-')
+        || handle.ends_with('-')
+        || handle.contains("--")
     {
+        return None;
+    }
+    if handle.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-') {
         Some(handle.to_string())
     } else {
         None
@@ -402,12 +511,48 @@ fn fetch_user_public_repos(username: &str, token: &str) -> Vec<Repository> {
 }
 
 pub fn expand_intelligent_query_terms(raw: &str) -> String {
-    let collapsed = raw.split_whitespace().collect::<Vec<_>>().join(" ");
-    if collapsed.is_empty() {
-        return collapsed;
+    // Pass clean collapsed user query straight to GitHub Search API without nested OR rewriting
+    raw.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+fn norm_alnum(raw: &str) -> String {
+    raw.chars()
+        .filter(|c| c.is_ascii_alphanumeric())
+        .flat_map(|c| c.to_lowercase())
+        .collect()
+}
+
+fn merge_unique_repos(dst: &mut Vec<Repository>, extra: Vec<Repository>) {
+    let mut seen: HashSet<String> = dst
+        .iter()
+        .map(|r| {
+            let slug = r.full_name.trim().to_lowercase();
+            if slug.is_empty() {
+                r.id.to_string()
+            } else {
+                slug
+            }
+        })
+        .collect();
+    for r in extra {
+        let key = {
+            let slug = r.full_name.trim().to_lowercase();
+            if slug.is_empty() {
+                r.id.to_string()
+            } else {
+                slug
+            }
+        };
+        if seen.insert(key) {
+            dst.push(r);
+        }
     }
-    // Preserve explicit GitHub qualifiers, quoted expressions, boolean operators, or handles
-    if collapsed.starts_with('@')
+}
+
+fn compound_query_variants(raw: &str) -> Option<(String, Vec<String>)> {
+    let collapsed = raw.split_whitespace().collect::<Vec<_>>().join(" ");
+    if collapsed.is_empty()
+        || collapsed.starts_with('@')
         || collapsed.contains(':')
         || collapsed.contains('"')
         || collapsed.contains('(')
@@ -415,113 +560,191 @@ pub fn expand_intelligent_query_terms(raw: &str) -> String {
         || collapsed.contains(" OR ")
         || collapsed.contains(" AND ")
     {
-        return collapsed;
+        return None;
     }
-
     let words: Vec<&str> = collapsed.split(' ').filter(|w| !w.is_empty()).collect();
     let is_plain_word = |w: &str| {
         w.chars()
             .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
     };
-    if (2..=4).contains(&words.len()) && words.iter().all(|w| is_plain_word(w)) {
-        let joined = words.join("").replace(['-', '_'], "");
-        let hyphenated = words.join("-");
-        let mut variants = Vec::new();
-        if !joined.is_empty() {
-            variants.push(joined);
-        }
-        if !hyphenated.is_empty() && !variants.contains(&hyphenated) {
-            variants.push(hyphenated);
-        }
-        variants.push(format!("({collapsed})"));
-        return format!("({})", variants.join(" OR "));
+    if !(2..=5).contains(&words.len()) || !words.iter().all(|w| is_plain_word(w)) {
+        return None;
+    }
+    let all_joined = words.join("").replace(['-', '_'], "");
+    if all_joined.len() < 3 {
+        return None;
     }
 
-    if words.len() == 1 && is_plain_word(words[0]) {
-        let w = words[0];
-        if w.contains('-') || w.contains('_') {
-            let split_space = w.replace(['-', '_'], " ").split_whitespace().collect::<Vec<_>>().join(" ");
-            let joined = w.replace(['-', '_'], "");
-            let mut variants = vec![w.to_string()];
-            if !joined.is_empty() && !variants.contains(&joined) {
-                variants.push(joined);
-            }
-            if !split_space.is_empty() && split_space.contains(' ') {
-                variants.push(format!("({split_space})"));
-            }
-            if variants.len() > 1 {
-                return format!("({})", variants.join(" OR "));
-            }
+    const CONTEXT_AFFIXES: &[&str] = &[
+        "apk", "android", "app", "client", "cli", "mcp", "tool", "bot", "sdk", "ui",
+        "viewer", "player", "downloader", "mod", "fork", "plugin",
+    ];
+    let mut candidates: Vec<String> = Vec::new();
+    let push_cand = |list: &mut Vec<String>, s: String| {
+        if !s.is_empty() && !list.iter().any(|existing| existing.eq_ignore_ascii_case(&s)) {
+            list.push(s);
         }
-        // Split explicit CamelCase (e.g. "CapCraft" -> also match "cap craft" / "cap-craft")
-        let mut camel_parts: Vec<String> = Vec::new();
-        let mut cur = String::new();
-        for ch in w.chars() {
-            if ch.is_ascii_uppercase() && !cur.is_empty() && cur.chars().last().map(|p| p.is_ascii_lowercase()).unwrap_or(false) {
-                camel_parts.push(cur);
-                cur = String::new();
-            }
-            cur.push(ch);
+    };
+    let first_lower = words[0].to_lowercase();
+    let last_lower = words[words.len() - 1].to_lowercase();
+
+    let target_alnum = if words.len() >= 3 && CONTEXT_AFFIXES.contains(&last_lower.as_str()) {
+        let head = words[..words.len() - 1].join("").replace(['-', '_'], "");
+        if head.len() >= 3 {
+            push_cand(&mut candidates, format!("{head} {}", words[words.len() - 1]));
+            push_cand(&mut candidates, head.clone());
+            head.to_lowercase()
+        } else {
+            push_cand(&mut candidates, all_joined.clone());
+            all_joined.to_lowercase()
         }
-        if !cur.is_empty() {
-            camel_parts.push(cur);
+    } else if words.len() >= 3 && CONTEXT_AFFIXES.contains(&first_lower.as_str()) {
+        let tail = words[1..].join("").replace(['-', '_'], "");
+        if tail.len() >= 3 {
+            push_cand(&mut candidates, format!("{} {tail}", words[0]));
+            push_cand(&mut candidates, tail.clone());
+            tail.to_lowercase()
+        } else {
+            push_cand(&mut candidates, all_joined.clone());
+            all_joined.to_lowercase()
         }
-        if (2..=4).contains(&camel_parts.len()) {
-            let hyphenated = camel_parts.join("-").to_lowercase();
-            let spaced = camel_parts.join(" ").to_lowercase();
-            return format!("({w} OR {hyphenated} OR ({spaced}))");
-        }
+    } else if words.len() == 3 {
+        // Handle both fully joined ("one git vault" -> "onegitvault") and single-split-word phrases ("re vanced manager" -> "revanced manager")
+        push_cand(&mut candidates, all_joined.clone());
+        let head_pair = format!("{}{} {}", norm_alnum(words[0]), norm_alnum(words[1]), words[2]);
+        let tail_pair = format!("{} {}{}", words[0], norm_alnum(words[1]), norm_alnum(words[2]));
+        push_cand(&mut candidates, head_pair);
+        push_cand(&mut candidates, tail_pair);
+        all_joined.to_lowercase()
+    } else {
+        push_cand(&mut candidates, all_joined.clone());
+        all_joined.to_lowercase()
+    };
+
+    if candidates.len() < 2 {
+        push_cand(&mut candidates, all_joined);
     }
-
-    collapsed
+    Some((target_alnum, candidates))
 }
 
-fn normalize_search_ident(raw: &str) -> String {
-    raw.chars()
-        .filter(|c| c.is_ascii_alphanumeric())
-        .flat_map(|c| c.to_lowercase())
-        .collect()
+pub fn compound_fallback_query(raw: &str) -> Option<String> {
+    compound_query_variants(raw).and_then(|(_, cands)| cands.into_iter().next())
 }
 
-fn rank_search_results(repos: &mut [Repository], raw_query: &str) {
-    let q_norm = normalize_search_ident(raw_query);
-    if q_norm.is_empty() {
+fn needs_compound_supplement(repos: &[Repository], raw_query: &str, target_alnum: &str) -> bool {
+    if target_alnum.len() < 3 {
+        return false;
+    }
+    if repos.len() < 8 {
+        return true;
+    }
+    let word_count = raw_query.split_whitespace().count();
+    let has_strong_exact = repos.iter().take(5).any(|r| {
+        (norm_alnum(&r.name) == target_alnum || norm_alnum(&r.owner.login) == target_alnum)
+            && r.stargazers_count >= 50
+    });
+    word_count <= 3 && !has_strong_exact
+}
+
+pub fn split_spaced_owner_repo(raw: &str) -> Option<(String, String)> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty()
+        || trimmed.contains("://")
+        || trimmed.contains(':')
+        || trimmed.starts_with('@')
+    {
+        return None;
+    }
+    let (owner_raw, repo_raw) = trimmed.split_once('/')?;
+    if repo_raw.contains('/') {
+        return None;
+    }
+    let owner = owner_raw.trim();
+    if owner.is_empty()
+        || owner.len() > 39
+        || !owner
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+    {
+        return None;
+    }
+    let repo_words: Vec<&str> = repo_raw.split_whitespace().collect();
+    if repo_words.len() < 2 {
+        return None;
+    }
+    let joined: String = repo_words
+        .join("")
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == '_' || *c == '.')
+        .collect();
+    if joined.len() < 2 {
+        None
+    } else {
+        Some((owner.to_string(), joined))
+    }
+}
+
+pub fn boost_exact_and_compound_matches(repos: &mut Vec<Repository>, raw_query: &str) {
+    if repos.len() <= 1 {
         return;
     }
-    let q_words: Vec<String> = raw_query
-        .split(|c: char| !c.is_ascii_alphanumeric())
-        .filter(|s| !s.is_empty())
-        .map(|s| s.to_lowercase())
-        .collect();
+    let trimmed = raw_query.trim();
+    if trimmed.is_empty()
+        || trimmed.starts_with('@')
+        || trimmed.contains(':')
+        || trimmed.contains('/')
+    {
+        return;
+    }
+    let target_alnum = if let Some((target, _)) = compound_query_variants(trimmed) {
+        target
+    } else if trimmed.split_whitespace().count() == 1 {
+        let solo = norm_alnum(trimmed);
+        if solo.len() < 3 {
+            return;
+        }
+        solo
+    } else {
+        return;
+    };
 
-    repos.sort_by(|a, b| {
-        let score = |r: &Repository| -> (u8, u64) {
-            let name_norm = normalize_search_ident(&r.name);
-            let full_norm = normalize_search_ident(&r.full_name);
-            let desc_lower = r.description.as_deref().unwrap_or("").to_lowercase();
-            let tier = if name_norm == q_norm || full_norm == q_norm {
-                5
-            } else if name_norm.starts_with(&q_norm) {
+    let mut ranked: Vec<(u8, u64, usize, Repository)> = repos
+        .drain(..)
+        .enumerate()
+        .map(|(idx, r)| {
+            let name_norm = norm_alnum(&r.name);
+            let full_norm = norm_alnum(&r.full_name);
+            let owner_norm = norm_alnum(&r.owner.login);
+            let tier: u8 = if name_norm == target_alnum {
                 4
-            } else if name_norm.contains(&q_norm) || full_norm.contains(&q_norm) {
-                3
-            } else if !q_words.is_empty()
-                && q_words.iter().all(|w| {
-                    r.name.to_lowercase().contains(w)
-                        || r.topics.iter().any(|t| t.to_lowercase().contains(w))
-                        || desc_lower.contains(w)
-                })
+            } else if full_norm == target_alnum
+                || owner_norm == target_alnum
+                || name_norm.starts_with(&target_alnum)
             {
+                3
+            } else if name_norm.contains(&target_alnum) {
                 2
-            } else if r.has_apks {
+            } else if target_alnum.len() >= 6
+                && r.description
+                    .as_deref()
+                    .map(|d| norm_alnum(d).contains(&target_alnum))
+                    .unwrap_or(false)
+            {
                 1
             } else {
                 0
             };
-            (tier, r.stargazers_count)
-        };
-        score(b).cmp(&score(a))
+            let tier_stars = if tier >= 2 { r.stargazers_count } else { 0 };
+            (tier, tier_stars, idx, r)
+        })
+        .collect();
+
+    ranked.sort_by(|a, b| {
+        b.0.cmp(&a.0)
+            .then_with(|| b.1.cmp(&a.1))
+            .then_with(|| a.2.cmp(&b.2))
     });
+    *repos = ranked.into_iter().map(|(_, _, _, r)| r).collect();
 }
 
 pub fn build_search_query(
@@ -538,6 +761,9 @@ pub fn build_search_query(
         if ignore_filters {
             if let Some(handle) = stripped {
                 return format!("user:{handle}");
+            }
+            if let Some(slug) = crate::shared_vault::parse_repo_full_name(q) {
+                return slug;
             }
             return expand_intelligent_query_terms(q);
         }
@@ -588,6 +814,7 @@ fn filter_curated_fallback(
     sort: &str,
 ) -> Vec<Repository> {
     let lower_q = search_query.trim().to_lowercase();
+    let joined_q = norm_alnum(&lower_q);
     let mut filtered: Vec<Repository> = pool
         .into_iter()
         .filter(|r| {
@@ -605,7 +832,9 @@ fn filter_curated_fallback(
                 r.topics.join(" ")
             )
             .to_lowercase();
-            lower_q.split_whitespace().all(|tok| hay.contains(tok))
+            let spaced_match = lower_q.split_whitespace().all(|tok| hay.contains(tok));
+            let compound_match = joined_q.len() >= 4 && norm_alnum(&hay).contains(&joined_q);
+            spaced_match || compound_match
         })
         .collect();
 
@@ -655,13 +884,22 @@ fn query_github_search_once(
     token: &str,
 ) -> Result<(Vec<Repository>, u64), u16> {
     let clamped_per_page = per_page.clamp(1, 100);
-    let url = format!(
-        "{BASE_API}/search/repositories?q={}&sort={}&order=desc&per_page={}&page={}",
-        encode_q(q),
-        encode_q(api_sort),
-        clamped_per_page,
-        page.max(1)
-    );
+    let url = if api_sort.is_empty() {
+        format!(
+            "{BASE_API}/search/repositories?q={}&per_page={}&page={}",
+            encode_q(q),
+            clamped_per_page,
+            page.max(1)
+        )
+    } else {
+        format!(
+            "{BASE_API}/search/repositories?q={}&sort={}&order=desc&per_page={}&page={}",
+            encode_q(q),
+            encode_q(api_sort),
+            clamped_per_page,
+            page.max(1)
+        )
+    };
     let (status, val) = github_get_json(&url, token).map_err(|_| 0u16)?;
     if !(200..300).contains(&status) {
         return Err(status);
@@ -722,7 +960,7 @@ pub fn fetch_repositories(
     }
     let q = append_date_window(&q_base, window_days);
     let cache_key = if direct_user_search {
-        format!("direct_search|{trimmed_q}|{page}|{per_page}")
+        format!("direct_search_v3|{trimmed_q}|{page}|{per_page}")
     } else {
         format!(
             "search|{category_id}|{trimmed_q}|{sort}|{period}|{clean_lang}|{page}|{per_page}|{is_apk_tab}|{min_stars}"
@@ -745,6 +983,10 @@ pub fn fetch_repositories(
             owned_repos = fetch_user_public_repos(&handle, token);
         } else if let Some(slug) = crate::shared_vault::parse_repo_full_name(trimmed_q) {
             if let Ok(exact_repo) = fetch_repo_by_full_name(&slug, token) {
+                owned_repos.push(exact_repo);
+            }
+        } else if let Some((owner, joined_repo)) = split_spaced_owner_repo(trimmed_q) {
+            if let Ok(exact_repo) = fetch_repo_by_full_name(&format!("{owner}/{joined_repo}"), token) {
                 owned_repos.push(exact_repo);
             }
         }
@@ -799,23 +1041,55 @@ pub fn fetch_repositories(
                     }
                 }
             }
-            let mut used_curated_fallback = false;
-            if !owned_repos.is_empty() {
-                let mut seen = std::collections::HashSet::new();
-                let mut merged = Vec::with_capacity(owned_repos.len() + repos.len());
-                for r in owned_repos.into_iter().chain(repos.into_iter()) {
-                    if seen.insert(r.id) {
-                        merged.push(r);
+            // Supplement spaced searches with compound variants when sparse or missing an exact compound match
+            if direct_user_search && page == 1 && !trimmed_q.starts_with('@') {
+                if let Some((target_alnum, comp_qs)) = compound_query_variants(trimmed_q) {
+                    if needs_compound_supplement(&repos, trimmed_q, &target_alnum) {
+                        for comp_q in comp_qs {
+                            if let Ok((comp_repos, comp_total)) = query_github_search_once(
+                                &comp_q,
+                                "",
+                                1,
+                                clamped_per_page,
+                                false,
+                                false,
+                                token,
+                            ) {
+                                total_count = total_count.max(comp_total);
+                                let before = repos.len();
+                                merge_unique_repos(&mut repos, comp_repos);
+                                if repos.len() > before {
+                                    break;
+                                }
+                            }
+                        }
                     }
                 }
-                repos = merged;
+            }
+            let mut used_curated_fallback = false;
+            if !owned_repos.is_empty() {
+                let mut combined = owned_repos;
+                merge_unique_repos(&mut combined, repos);
+                repos = combined;
                 total_count = total_count.max(repos.len() as u64);
             } else if !direct_user_search && repos.is_empty() && page == 1 && is_apk_tab {
                 repos = curated_android_apks();
                 used_curated_fallback = true;
             }
-            if !trimmed_q.is_empty() {
-                rank_search_results(&mut repos, trimmed_q);
+            if direct_user_search && page == 1 && !used_curated_fallback {
+                boost_exact_and_compound_matches(&mut repos, trimmed_q);
+            }
+            if !used_curated_fallback && !repos.is_empty() {
+                let ttl = if period == "today" { 900 } else { 2_700 };
+                let feed_meta = if direct_user_search || page != 1 {
+                    None
+                } else {
+                    Some((cache_key.as_str(), total_count, true, ttl))
+                };
+                cache_brain::ingest_repositories(&repos, false, feed_meta);
+                if !direct_user_search && trimmed_q.is_empty() && sort != "updated" && sort != "newest" {
+                    repos = cache_brain::rerank_repos(repos, "explore", &HashSet::new());
+                }
             }
             let out = FetchRepositoriesResult {
                 has_more: !used_curated_fallback
@@ -848,23 +1122,37 @@ pub fn fetch_repositories(
                 };
             }
             let is_rl = status == 403 || status == 429;
-            let pool = if is_apk_tab && !direct_user_search {
-                curated_android_apks()
+            // Self-Sustaining Local Index fallback before curated static pools
+            let mut local_hits = if page == 1 {
+                cache_brain::query_local(
+                    trimmed_q,
+                    is_apk_tab && !direct_user_search,
+                    category_id,
+                    clean_lang,
+                    60,
+                )
             } else {
-                curated_global_repos()
+                Vec::new()
             };
-            let mut fallback = filter_curated_fallback(pool, trimmed_q, effective_min_stars, sort);
-            if !clean_lang.is_empty() {
-                fallback.retain(|r| {
-                    r.language
-                        .as_deref()
-                        .map(|l| l.eq_ignore_ascii_case(clean_lang))
-                        .unwrap_or(false)
-                });
+            if local_hits.is_empty() {
+                let pool = if is_apk_tab && !direct_user_search {
+                    curated_android_apks()
+                } else {
+                    curated_global_repos()
+                };
+                local_hits = filter_curated_fallback(pool, trimmed_q, effective_min_stars, sort);
+                if !clean_lang.is_empty() {
+                    local_hits.retain(|r| {
+                        r.language
+                            .as_deref()
+                            .map(|l| l.eq_ignore_ascii_case(clean_lang))
+                            .unwrap_or(false)
+                    });
+                }
             }
             FetchRepositoriesResult {
-                total_count: fallback.len() as u64,
-                repositories: if page == 1 { fallback } else { Vec::new() },
+                total_count: local_hits.len() as u64,
+                repositories: if page == 1 { local_hits } else { Vec::new() },
                 has_more: false,
                 page,
                 from_cache: true,
@@ -946,6 +1234,8 @@ pub fn fetch_trending_repositories(
                 .filter(|r| !is_mcp_repository(r))
                 .collect();
             if !repos.is_empty() {
+                let ttl = if period == "daily" { 900 } else { 1800 };
+                cache_brain::ingest_repositories(&repos, false, Some((cache_key.as_str(), repos.len() as u64, false, ttl)));
                 let out = FetchRepositoriesResult {
                     total_count: repos.len() as u64,
                     repositories: repos,
@@ -963,7 +1253,10 @@ pub fn fetch_trending_repositories(
         }
     }
 
-    let fallback = if is_apk {
+    let local_trending = cache_brain::query_local("", is_apk, "all", language, 40);
+    let fallback = if !local_trending.is_empty() {
+        local_trending
+    } else if is_apk {
         curated_android_apks()
     } else {
         curated_global_repos()
@@ -1048,6 +1341,8 @@ pub fn fetch_ai_lab_repositories(
             }
         }
         if !repos.is_empty() {
+            let ttl = if sort == "today" { 900 } else { 2_700 };
+            cache_brain::ingest_repositories(&repos, false, Some((cache_key.as_str(), total_count, (page * clamped_per_page) < (total_count.min(1000) as u32), ttl)));
             let out = FetchRepositoriesResult {
                 has_more: (page * clamped_per_page) < (total_count.min(1000) as u32),
                 repositories: repos,
@@ -1230,14 +1525,15 @@ pub fn fetch_repo_detail_bundle(
         _ => fetch_repo_by_full_name(&clean_slug, token)?,
     };
 
-    // Fetch README, releases, starred status, and watch subscription IN PARALLEL (4x faster)
+    // Fetch README, releases, starred status, and watch subscription IN PARALLEL (bounded 7s detail_agent)
     let has_auth = !sanitize_token(token).is_empty();
-    let (readme_res, raw_head_readme, releases_res, starred_res, watched_res) = std::thread::scope(|s| {
+    let (readme_res, raw_head_res, releases_res, web_rel_res, starred_res, watched_res) = std::thread::scope(|s| {
         let readme_url = format!("{BASE_API}/repos/{clean_slug}/readme");
         let raw_head_url = format!("https://raw.githubusercontent.com/{clean_slug}/HEAD/README.md");
         let rel_url = format!("{BASE_API}/repos/{clean_slug}/releases?per_page=10");
         let star_url = format!("{BASE_API}/user/starred/{clean_slug}");
         let sub_url = format!("{BASE_API}/repos/{clean_slug}/subscription");
+        let slug_for_web = clean_slug.clone();
 
         let h_readme = s.spawn(move || {
             if has_auth {
@@ -1246,12 +1542,13 @@ pub fn fetch_repo_detail_bundle(
                 Ok((404, String::new()))
             }
         });
-        let h_raw_head = s.spawn(move || {
-            match shared_agent().get(&raw_head_url).set("User-Agent", UA).call() {
+        let h_raw_head = s.spawn(move || -> (String, bool) {
+            match detail_agent().get(&raw_head_url).set("User-Agent", UA).call() {
                 Ok(resp) if (200..300).contains(&resp.status()) => {
-                    extract_readme_text(&read_bounded_utf8(resp, 256 * 1024))
+                    (extract_readme_text(&read_bounded_utf8(resp, 256 * 1024)), false)
                 }
-                _ => String::new(),
+                Ok(_) | Err(ureq::Error::Status(_, _)) => (String::new(), false),
+                Err(_) => (String::new(), true),
             }
         });
         let h_releases = s.spawn(move || {
@@ -1259,6 +1556,13 @@ pub fn fetch_repo_detail_bundle(
                 github_get_json(&rel_url, token)
             } else {
                 Ok((404, serde_json::Value::Null))
+            }
+        });
+        let h_web_rel = s.spawn(move || {
+            if !has_auth {
+                fetch_apk_release_from_web(&slug_for_web)
+            } else {
+                None
             }
         });
         let h_star = s.spawn(move || {
@@ -1283,13 +1587,15 @@ pub fn fetch_repo_detail_bundle(
 
         (
             h_readme.join().ok(),
-            h_raw_head.join().unwrap_or_default(),
+            h_raw_head.join().unwrap_or((String::new(), true)),
             h_releases.join().ok(),
+            h_web_rel.join().unwrap_or(None),
             h_star.join().unwrap_or(false),
             h_watch.join().unwrap_or(false),
         )
     });
 
+    let (raw_head_readme, raw_head_transport_err) = raw_head_res;
     let mut readme_markdown = match readme_res {
         Some(Ok((s, txt))) if (200..300).contains(&s) => extract_readme_text(&txt),
         _ => String::new(),
@@ -1297,23 +1603,48 @@ pub fn fetch_repo_detail_bundle(
     if readme_markdown.is_empty() && !raw_head_readme.trim().is_empty() {
         readme_markdown = raw_head_readme;
     }
-    if readme_markdown.is_empty() {
-        let raw_agent = shared_agent();
-        for fname in ["readme.md", "README.rst", "README.txt", "README"] {
-            let raw_url = format!("https://raw.githubusercontent.com/{clean_slug}/HEAD/{fname}");
-            match raw_agent.get(&raw_url).set("User-Agent", UA).call() {
-                Ok(resp) if (200..300).contains(&resp.status()) => {
-                    let extracted = extract_readme_text(&read_bounded_utf8(resp, 256 * 1024));
-                    if !extracted.trim().is_empty() {
-                        readme_markdown = extracted;
-                        break;
+    if readme_markdown.is_empty() && !raw_head_transport_err {
+        // Probe alternate README casings/extensions IN PARALLEL (at most 1 round-trip instead of 4 sequential waits)
+        let alt_candidates = ["readme.md", "Readme.md", "README.rst", "README"];
+        let found_alts: Vec<String> = std::thread::scope(|s| {
+            let mut handles = Vec::new();
+            for fname in alt_candidates {
+                let slug_ref = &clean_slug;
+                handles.push(s.spawn(move || {
+                    let raw_url = format!("https://raw.githubusercontent.com/{slug_ref}/HEAD/{fname}");
+                    match detail_agent().get(&raw_url).set("User-Agent", UA).call() {
+                        Ok(resp) if (200..300).contains(&resp.status()) => {
+                            let extracted = extract_readme_text(&read_bounded_utf8(resp, 256 * 1024));
+                            if extracted.trim().is_empty() { None } else { Some(extracted) }
+                        }
+                        _ => None,
                     }
-                }
-                Ok(_) | Err(ureq::Error::Status(_, _)) => {}
-                Err(_) => break,
+                }));
             }
+            if !has_auth {
+                let api_readme = format!("{BASE_API}/repos/{clean_slug}/readme");
+                handles.push(s.spawn(move || {
+                    match detail_agent()
+                        .get(&api_readme)
+                        .set("Accept", "application/vnd.github.v3.raw")
+                        .set("User-Agent", UA)
+                        .call()
+                    {
+                        Ok(resp) if (200..300).contains(&resp.status()) => {
+                            let extracted = extract_readme_text(&read_bounded_utf8(resp, 256 * 1024));
+                            if extracted.trim().is_empty() { None } else { Some(extracted) }
+                        }
+                        _ => None,
+                    }
+                }));
+            }
+            handles.into_iter().filter_map(|h| h.join().ok().flatten()).collect()
+        });
+        if let Some(first) = found_alts.into_iter().next() {
+            readme_markdown = first;
         }
     }
+    let has_real_readme = !readme_markdown.trim().is_empty();
     if readme_markdown.is_empty() {
         readme_markdown = repo.description.clone().unwrap_or_default();
     }
@@ -1336,7 +1667,14 @@ pub fn fetch_repo_detail_bundle(
         }
     }
     if releases.is_empty() {
-        if let Some(web_rel) = fetch_apk_release_from_web(&clean_slug) {
+        let fallback_rel = web_rel_res.or_else(|| {
+            if has_auth {
+                fetch_apk_release_from_web(&clean_slug)
+            } else {
+                None
+            }
+        });
+        if let Some(web_rel) = fallback_rel {
             for a in &web_rel.assets {
                 if a.is_apk {
                     apk_assets.push(a.clone());
@@ -1372,9 +1710,17 @@ pub fn fetch_repo_detail_bundle(
         viewer_is_watching: watched_res,
     };
 
-    if let Ok(mut guard) = bundle_cache().lock() {
-        bounded_cache_insert(&mut guard, cache_key, bundle.clone(), Duration::from_secs(600), 40);
+    if has_real_readme || !raw_head_transport_err {
+        if let Ok(mut guard) = bundle_cache().lock() {
+            bounded_cache_insert(&mut guard, cache_key, bundle.clone(), Duration::from_secs(600), 40);
+        }
     }
+    cache_brain::ingest_repositories(
+        std::slice::from_ref(&bundle.repo),
+        !bundle.apk_assets.is_empty(),
+        None,
+    );
+    cache_brain::flush_if_dirty();
 
     Ok(bundle)
 }
@@ -2081,7 +2427,7 @@ fn map_raw_release_apks(rr: RawRelease) -> LatestRelease {
     }
 }
 
-fn parse_expanded_assets_apks(html: &str, slug: &str, tag: &str) -> LatestRelease {
+pub fn parse_expanded_assets_apks(html: &str, slug: &str, tag: &str) -> LatestRelease {
     let mut assets = Vec::new();
     let mut seen_urls = HashSet::new();
     let needle = "/releases/download/";
@@ -2151,8 +2497,8 @@ fn fetch_apk_release_from_web(slug: &str) -> Option<LatestRelease> {
     let agent = web_agent();
     let latest_url = format!("https://github.com/{slug}/releases/latest");
 
-    // Fast path: 0-byte HEAD request resolves redirect -> /releases/tag/{tag}, skipping ~192KB HTML download
-    let mut tag = agent
+    // Fast path: 0-byte HEAD request resolves redirect -> /releases/tag/{tag}, skipping HTML download
+    let tag = agent
         .head(&latest_url)
         .set("User-Agent", UA)
         .call()
@@ -2161,7 +2507,7 @@ fn fetch_apk_release_from_web(slug: &str) -> Option<LatestRelease> {
             resp.get_url()
                 .split("/releases/tag/")
                 .nth(1)
-                .map(|t| t.split(&['?', '#', '/'][..]).next().unwrap_or("").to_string())
+                .map(|t| t.split(&['?', '#'][..]).next().unwrap_or("").trim_end_matches('/').to_string())
                 .filter(|t| !t.is_empty())
         });
 
@@ -2169,52 +2515,65 @@ fn fetch_apk_release_from_web(slug: &str) -> Option<LatestRelease> {
         let exp_u = format!("https://github.com/{slug}/releases/expanded_assets/{tag_str}");
         if let Ok(exp_resp) = agent.get(&exp_u).set("Accept", "text/html").set("User-Agent", UA).call() {
             if (200..300).contains(&exp_resp.status()) {
-                let exp_html = read_bounded_utf8(exp_resp, 128 * 1024);
+                let exp_html = read_bounded_utf8(exp_resp, 192 * 1024);
                 let rel = parse_expanded_assets_apks(&exp_html, slug, tag_str);
                 if rel.assets.iter().any(|a| a.is_apk) {
                     return Some(rel);
                 }
-                return None;
             }
         }
     }
 
-    // Fallback: bounded GET on releases/latest only if HEAD did not yield a direct release tag
+    // Fallback: inspect /releases (catches pre-release-only repos & desktop latest release + separate Android tag)
+    let releases_url = if tag.is_some() {
+        format!("https://github.com/{slug}/releases")
+    } else {
+        latest_url
+    };
     let resp = agent
-        .get(&latest_url)
+        .get(&releases_url)
         .set("Accept", "text/html")
         .set("User-Agent", UA)
         .call()
         .ok()?;
     let final_url = resp.get_url().to_string();
-    let html = read_bounded_utf8(resp, 128 * 1024);
+    let html = read_bounded_utf8(resp, 256 * 1024);
 
-    if tag.is_none() {
-        tag = final_url
-            .split("/releases/tag/")
-            .nth(1)
-            .map(|t| t.split(&['?', '#', '/'][..]).next().unwrap_or("").to_string())
-            .filter(|t| !t.is_empty());
+    let mut found_tags: Vec<String> = Vec::new();
+    if let Some(tag_from_url) = final_url
+        .split("/releases/tag/")
+        .nth(1)
+        .map(|t| t.split(&['?', '#'][..]).next().unwrap_or("").trim_end_matches('/').to_string())
+        .filter(|t| !t.is_empty())
+    {
+        found_tags.push(tag_from_url);
     }
-    if tag.is_none() {
-        if let Some(pos) = html.find("/releases/expanded_assets/") {
-            let after = &html[pos + "/releases/expanded_assets/".len()..];
-            if let Some(end) = after.find(&['"', '\'', ' ', '<', '?', '#'][..]) {
-                let t = after[..end].trim().to_string();
-                if !t.is_empty() {
-                    tag = Some(t);
-                }
-            }
+    let mut scan = html.as_str();
+    let exp_needle = "/releases/expanded_assets/";
+    while found_tags.len() < 3 {
+        let Some(pos) = scan.find(exp_needle) else {
+            break;
+        };
+        let after = &scan[pos + exp_needle.len()..];
+        let Some(end) = after.find(&['"', '\'', ' ', '<', '?', '#'][..]) else {
+            break;
+        };
+        let t = after[..end].trim().trim_end_matches('/').to_string();
+        if !t.is_empty() && !found_tags.contains(&t) {
+            found_tags.push(t);
         }
+        scan = &after[end..];
     }
 
-    let tag_str = tag.unwrap_or_else(|| "latest".into());
-    if tag_str != "latest" {
+    for tag_str in &found_tags {
+        if tag.as_deref() == Some(tag_str.as_str()) {
+            continue;
+        }
         let exp_u = format!("https://github.com/{slug}/releases/expanded_assets/{tag_str}");
         if let Ok(exp_resp) = agent.get(&exp_u).set("Accept", "text/html").set("User-Agent", UA).call() {
             if (200..300).contains(&exp_resp.status()) {
-                let exp_html = read_bounded_utf8(exp_resp, 128 * 1024);
-                let rel = parse_expanded_assets_apks(&exp_html, slug, &tag_str);
+                let exp_html = read_bounded_utf8(exp_resp, 192 * 1024);
+                let rel = parse_expanded_assets_apks(&exp_html, slug, tag_str);
                 if rel.assets.iter().any(|a| a.is_apk) {
                     return Some(rel);
                 }
@@ -2222,7 +2581,8 @@ fn fetch_apk_release_from_web(slug: &str) -> Option<LatestRelease> {
         }
     }
 
-    let direct = parse_expanded_assets_apks(&html, slug, &tag_str);
+    let fallback_tag = tag.or_else(|| found_tags.into_iter().next()).unwrap_or_else(|| "latest".into());
+    let direct = parse_expanded_assets_apks(&html, slug, &fallback_tag);
     if direct.assets.iter().any(|a| a.is_apk) {
         Some(direct)
     } else {
@@ -2304,7 +2664,7 @@ fn batch_fetch_releases_graphql(
         }
         let alias = format!("r{idx}");
         query_parts.push(format!(
-            "{alias}: repository(owner: \"{owner}\", name: \"{name}\") {{ latestRelease {{ tagName name publishedAt url releaseAssets(first: 15) {{ nodes {{ name size downloadCount downloadUrl contentType }} }} }} }}"
+            "{alias}: repository(owner: \"{owner}\", name: \"{name}\") {{ latestRelease {{ tagName name publishedAt url releaseAssets(first: 50) {{ nodes {{ name size downloadCount downloadUrl contentType }} }} }} releases(first: 3, orderBy: {{field: CREATED_AT, direction: DESC}}) {{ nodes {{ tagName name publishedAt url releaseAssets(first: 30) {{ nodes {{ name size downloadCount downloadUrl contentType }} }} }} }} }}"
         ));
         alias_keys.push((alias, key.clone()));
     }
@@ -2326,20 +2686,7 @@ fn batch_fetch_releases_graphql(
         return out;
     };
 
-    for (alias, key) in alias_keys {
-        let Some(repo_val) = data.get(&alias) else {
-            continue;
-        };
-        if repo_val.is_null() {
-            continue;
-        }
-        let Some(rel_val) = repo_val.get("latestRelease") else {
-            continue;
-        };
-        if rel_val.is_null() {
-            out.insert(key, None);
-            continue;
-        }
+    let parse_gql_release = |rel_val: &serde_json::Value| -> (Option<LatestRelease>, usize) {
         let tag_name = rel_val.get("tagName").and_then(|v| v.as_str()).unwrap_or("").to_string();
         let name = rel_val.get("name").and_then(|v| v.as_str()).unwrap_or(&tag_name).to_string();
         let published_at = rel_val.get("publishedAt").and_then(|v| v.as_str()).unwrap_or("").to_string();
@@ -2350,7 +2697,7 @@ fn batch_fetch_releases_graphql(
             .and_then(|n| n.as_array())
             .cloned()
             .unwrap_or_default();
-
+        let node_count = nodes.len();
         let mut assets = Vec::new();
         for (a_idx, node) in nodes.into_iter().enumerate() {
             let a_name = node.get("name").and_then(|v| v.as_str()).unwrap_or("").to_string();
@@ -2378,8 +2725,7 @@ fn batch_fetch_releases_graphql(
             }
         }
         if assets.iter().any(|a| a.is_apk && !is_x86_only_apk_name(&a.name)) {
-            out.insert(
-                key,
+            (
                 Some(LatestRelease {
                     tag_name,
                     name,
@@ -2388,8 +2734,51 @@ fn batch_fetch_releases_graphql(
                     body: None,
                     assets,
                 }),
-            );
+                node_count,
+            )
         } else {
+            (None, node_count)
+        }
+    };
+
+    for (alias, key) in alias_keys {
+        let Some(repo_val) = data.get(&alias) else {
+            continue;
+        };
+        if repo_val.is_null() {
+            continue;
+        }
+        let mut chosen: Option<LatestRelease> = None;
+        let mut truncated_assets = false;
+        if let Some(latest) = repo_val.get("latestRelease").filter(|v| !v.is_null()) {
+            let (rel_opt, count) = parse_gql_release(latest);
+            if count >= 48 {
+                truncated_assets = true;
+            }
+            chosen = rel_opt;
+        }
+        let mut checked_any_release = repo_val.get("latestRelease").map(|v| !v.is_null()).unwrap_or(false);
+        if chosen.is_none() {
+            if let Some(nodes) = repo_val.get("releases").and_then(|r| r.get("nodes")).and_then(|n| n.as_array()) {
+                for node in nodes {
+                    checked_any_release = true;
+                    let (rel_opt, count) = parse_gql_release(node);
+                    if count >= 28 {
+                        truncated_assets = true;
+                    }
+                    if rel_opt.is_some() {
+                        chosen = rel_opt;
+                        break;
+                    }
+                }
+            }
+        }
+        if let Some(rel) = chosen {
+            out.insert(key, Some(rel));
+        } else if !truncated_assets && checked_any_release {
+            // Only mark non-APK when we observed full release assets across recent releases
+            out.insert(key, None);
+        } else if repo_val.get("releases").and_then(|r| r.get("nodes")).and_then(|n| n.as_array()).map(|a| a.is_empty()).unwrap_or(false) {
             out.insert(key, None);
         }
     }
@@ -2447,6 +2836,7 @@ pub fn enrich_android_apks_opts(
                         if let Ok(mut cache) = apk_release_cache().lock() {
                             bounded_cache_insert(&mut cache, k.clone(), rel.clone(), ttl, 250);
                         }
+                        cache_brain::update_verified_release(&k, &rel);
                         out.insert(k, rel.clone());
                     }
                     Some(None) => {
@@ -2491,6 +2881,7 @@ pub fn enrich_android_apks_opts(
                 if let Ok(mut cache) = apk_release_cache().lock() {
                     bounded_cache_insert(&mut cache, k.clone(), rel.clone(), ttl, 250);
                 }
+                cache_brain::update_verified_release(&k, &rel);
                 out.insert(k, rel);
             } else {
                 record_non_apk(k);
@@ -2521,7 +2912,7 @@ pub fn fetch_verified_apk_apps(
     let trimmed_q = search_query.trim();
     let clean_lang = language.trim();
     let cache_key = format!(
-        "verified_apk|{category_id}|{trimmed_q}|{sort}|{clean_lang}|{page}"
+        "verified_apk_v3|{category_id}|{trimmed_q}|{sort}|{clean_lang}|{page}"
     );
     if !force_refresh {
         if let Ok(guard) = search_cache().lock() {
@@ -2533,12 +2924,17 @@ pub fn fetch_verified_apk_apps(
         }
     }
 
-    let (api_sort, _) = effective_search_params(sort, "all");
+    let api_sort = if trimmed_q.is_empty() {
+        effective_search_params(sort, "all").0
+    } else {
+        ""
+    };
     let mut candidates: Vec<Repository> = Vec::new();
     let mut is_rate_limit = false;
     let mut search_total: u64 = 0;
 
-    // 1. Gather category / search candidates across android, android-app, apk, mobile-app, mobile queries
+    // 1. Gather category / search candidates cleanly via GitHub Search API
+    let clean_collapsed = expand_intelligent_query_terms(trimmed_q);
     let mut search_q = if !trimmed_q.is_empty() {
         if let Some(handle) = extract_possible_github_username(trimmed_q) {
             candidates.extend(fetch_user_public_repos(&handle, token));
@@ -2547,9 +2943,20 @@ pub fn fetch_verified_apk_apps(
             if let Ok(exact) = fetch_repo_by_full_name(&slug, token) {
                 candidates.push(exact);
             }
-            expand_intelligent_query_terms(trimmed_q)
+            format!("repo:{slug}")
+        } else if let Some((owner, joined_repo)) = split_spaced_owner_repo(trimmed_q) {
+            let spaced_slug = format!("{owner}/{joined_repo}");
+            if let Ok(exact) = fetch_repo_by_full_name(&spaced_slug, token) {
+                candidates.push(exact);
+            }
+            format!("user:{owner} {joined_repo}")
         } else {
-            format!("{} topic:android", expand_intelligent_query_terms(trimmed_q))
+            let lower = clean_collapsed.to_lowercase();
+            if lower.contains("android") || lower.contains("apk") || lower.contains(':') {
+                clean_collapsed.clone()
+            } else {
+                format!("{clean_collapsed} android")
+            }
         }
     } else if category_id == "android-apks" {
         if sort == "updated" {
@@ -2574,15 +2981,16 @@ pub fn fetch_verified_apk_apps(
         search_q = format!("{search_q} {lang_term}");
     }
 
-    match query_github_search_once(&search_q, api_sort, page, 35, true, true, token) {
+    let exclude_mcp_for_apps = trimmed_q.is_empty();
+    match query_github_search_once(&search_q, api_sort, page, 35, true, exclude_mcp_for_apps, token) {
         Ok((repos, total)) => {
             search_total = total;
             candidates.extend(repos);
         }
         Err(status) => {
             is_rate_limit = status == 403 || status == 429;
-            if status == 422 {
-                if let Ok((repos, total)) = query_github_search_once("topic:apk", api_sort, page, 30, true, true, token) {
+            if status == 422 && trimmed_q.is_empty() {
+                if let Ok((repos, total)) = query_github_search_once("topic:apk", api_sort, page, 30, true, exclude_mcp_for_apps, token) {
                     search_total = total;
                     candidates.extend(repos);
                 }
@@ -2590,8 +2998,49 @@ pub fn fetch_verified_apk_apps(
         }
     }
 
-    // Remove SDKs/lists from verified APK checks before scanning releases (Explore keeps all Android repos)
-    candidates.retain(|r| !is_non_app_sdk_or_list(r));
+    // If `"{query} android"` returned sparse results on explicit search, try raw + compound queries
+    let mut tried_raw = search_q.eq_ignore_ascii_case(&clean_collapsed);
+    let mut untried_comp_qs: Vec<String> = Vec::new();
+    if !trimmed_q.is_empty()
+        && page == 1
+        && !is_rate_limit
+        && !trimmed_q.starts_with('@')
+    {
+        if !tried_raw && candidates.len() < 8 {
+            tried_raw = true;
+            if let Ok((raw_repos, raw_total)) = query_github_search_once(&clean_collapsed, "", 1, 35, true, false, token) {
+                search_total = search_total.max(raw_total);
+                merge_unique_repos(&mut candidates, raw_repos);
+            }
+        }
+        if let Some((target_alnum, comp_qs)) = compound_query_variants(trimmed_q) {
+            if needs_compound_supplement(&candidates, trimmed_q, &target_alnum) {
+                let mut hit_new = false;
+                for comp_q in comp_qs {
+                    if hit_new {
+                        untried_comp_qs.push(comp_q);
+                        continue;
+                    }
+                    if let Ok((comp_repos, comp_total)) = query_github_search_once(&comp_q, "", 1, 35, true, false, token) {
+                        search_total = search_total.max(comp_total);
+                        let before = candidates.len();
+                        merge_unique_repos(&mut candidates, comp_repos);
+                        if candidates.len() > before {
+                            hit_new = true;
+                        }
+                    }
+                }
+            } else {
+                untried_comp_qs = comp_qs;
+            }
+        }
+        boost_exact_and_compound_matches(&mut candidates, trimmed_q);
+    }
+
+    // Remove SDKs/lists from category browsing (keep explicit user search open to all APK-releasing repos)
+    if trimmed_q.is_empty() {
+        candidates.retain(|r| !is_non_app_sdk_or_list(r));
+    }
 
     // 2. If search returned sparse real-app candidates (e.g. "topic:mobile" has many JS/iOS frameworks), supplement via verified seed batch
     if trimmed_q.is_empty() && clean_lang.is_empty() && candidates.len() < 24 {
@@ -2626,7 +3075,7 @@ pub fn fetch_verified_apk_apps(
         if key.is_empty() || !seen_slugs.insert(key.clone()) {
             return false;
         }
-        if is_non_app_sdk_or_list(r) {
+        if trimmed_q.is_empty() && is_non_app_sdk_or_list(r) {
             return false;
         }
         if !force_refresh && is_known_non_apk(&key) {
@@ -2723,39 +3172,125 @@ pub fn fetch_verified_apk_apps(
     // 4. STRICT REQUIREMENT: keep IF AND ONLY IF repo has verified mobile APK assets in its release
     candidates.retain(repo_has_verified_mobile_apk);
 
-    // Final offline safety net only when rate-limited/offline on unfiltered page 1
-    if candidates.is_empty() && page == 1 && is_rate_limit && trimmed_q.is_empty() {
-        candidates = curated_android_apks()
-            .into_iter()
-            .filter(|r| {
-                repo_has_verified_mobile_apk(r)
-                    && (clean_lang.is_empty()
-                        || r.language
-                            .as_deref()
-                            .map(|l| l.eq_ignore_ascii_case(clean_lang))
-                            .unwrap_or(false))
-            })
-            .collect();
-        used_curated_fallback = !candidates.is_empty();
-        pending_candidates.clear();
+    // If primary spaced query returned only unverified guides/libraries with 0 APKs, run untried raw & compound queries once
+    if candidates.is_empty()
+        && page == 1
+        && !trimmed_q.is_empty()
+        && !is_rate_limit
+        && !trimmed_q.starts_with('@')
+    {
+        let mut fallback_queries: Vec<String> = Vec::new();
+        if !tried_raw && !clean_collapsed.is_empty() {
+            fallback_queries.push(clean_collapsed.clone());
+        }
+        for q in untried_comp_qs {
+            if !fallback_queries.iter().any(|x| x.eq_ignore_ascii_case(&q)) {
+                fallback_queries.push(q);
+            }
+        }
+        for fb_q in fallback_queries {
+            if let Ok((fb_repos, fb_total)) = query_github_search_once(&fb_q, "", 1, 25, true, false, token) {
+                if fb_repos.is_empty() {
+                    continue;
+                }
+                search_total = search_total.max(fb_total);
+                let mut fb_list = fb_repos;
+                boost_exact_and_compound_matches(&mut fb_list, trimmed_q);
+                let slugs: Vec<String> = fb_list.iter().take(10).map(|r| r.full_name.clone()).collect();
+                let rel_map = enrich_android_apks_opts(&slugs, token, force_refresh);
+                for r in &mut fb_list {
+                    if let Some(rel) = rel_map.get(&r.full_name.to_lowercase()) {
+                        r.apk_count = Some(rel.assets.iter().filter(|a| a.is_apk).count() as u32);
+                        r.has_apks = true;
+                        r.latest_release = Some(rel.clone());
+                    }
+                }
+                fb_list.retain(repo_has_verified_mobile_apk);
+                if !fb_list.is_empty() {
+                    candidates = fb_list;
+                    pending_candidates.clear();
+                    break;
+                }
+            }
+        }
     }
 
-    if !trimmed_q.is_empty() {
-        rank_search_results(&mut candidates, trimmed_q);
-    } else if sort == "updated" {
-        candidates.sort_by(|a, b| {
-            let b_key = b.pushed_at.as_str().max(b.updated_at.as_str());
-            let a_key = a.pushed_at.as_str().max(a.updated_at.as_str());
-            b_key.cmp(a_key)
-        });
+    // Final safety net when live search/verification yielded 0 APKs: query self-indexed local APK corpus first
+    if candidates.is_empty() && page == 1 {
+        let local_apks = cache_brain::query_local(trimmed_q, true, category_id, clean_lang, 30);
+        if !local_apks.is_empty() {
+            candidates = local_apks;
+            used_curated_fallback = true;
+            pending_candidates.clear();
+        } else if !trimmed_q.is_empty() {
+            candidates = filter_curated_fallback(curated_android_apks(), trimmed_q, 0, sort)
+                .into_iter()
+                .filter(|r| {
+                    repo_has_verified_mobile_apk(r)
+                        && (clean_lang.is_empty()
+                            || r.language
+                                .as_deref()
+                                .map(|l| l.eq_ignore_ascii_case(clean_lang))
+                                .unwrap_or(false))
+                })
+                .collect();
+            used_curated_fallback = !candidates.is_empty();
+            pending_candidates.clear();
+        } else if is_rate_limit {
+            candidates = curated_android_apks()
+                .into_iter()
+                .filter(|r| {
+                    repo_has_verified_mobile_apk(r)
+                        && (clean_lang.is_empty()
+                            || r.language
+                                .as_deref()
+                                .map(|l| l.eq_ignore_ascii_case(clean_lang))
+                                .unwrap_or(false))
+                })
+                .collect();
+            used_curated_fallback = !candidates.is_empty();
+            pending_candidates.clear();
+        }
+    }
+
+    // Preserve GitHub Search Best Match order when searching by text; re-rank categories by Bandit + Taste
+    if trimmed_q.is_empty() {
+        if sort == "updated" {
+            candidates.sort_by(|a, b| {
+                let b_key = b.pushed_at.as_str().max(b.updated_at.as_str());
+                let a_key = a.pushed_at.as_str().max(a.updated_at.as_str());
+                b_key.cmp(a_key)
+            });
+        } else {
+            candidates.sort_by(|a, b| b.stargazers_count.cmp(&a.stargazers_count));
+            if !candidates.is_empty() && !used_curated_fallback {
+                candidates = cache_brain::rerank_repos(candidates, "apps", &HashSet::new());
+            }
+        }
+    }
+
+    let has_more_pages = if used_curated_fallback || page >= 8 {
+        false
+    } else if !trimmed_q.is_empty() {
+        (!candidates.is_empty() || !pending_candidates.is_empty())
+            && search_total > (page as u64) * 35
+            && page < 5
     } else {
-        candidates.sort_by(|a, b| b.stargazers_count.cmp(&a.stargazers_count));
-    }
+        let seed_total = verified_apk_seed_slugs(category_id).len() as u64;
+        !candidates.is_empty()
+            && (!pending_candidates.is_empty()
+                || search_total > (page as u64) * 35
+                || (clean_lang.is_empty() && (page as u64) * 8 < seed_total))
+    };
 
-    let seed_total = verified_apk_seed_slugs(category_id).len() as u64;
-    let has_more_pages = !used_curated_fallback
-        && page < 8
-        && (!candidates.is_empty() || !pending_candidates.is_empty() || search_total > (page as u64) * 25 || (page as u64) * 8 < seed_total);
+    if !candidates.is_empty() && !used_curated_fallback {
+        let feed_meta = if page == 1 && trimmed_q.is_empty() {
+            Some((cache_key.as_str(), search_total.max(candidates.len() as u64), has_more_pages, 7_200))
+        } else {
+            None
+        };
+        cache_brain::ingest_repositories(&candidates, true, feed_meta);
+    }
 
     let out = FetchRepositoriesResult {
         total_count: search_total.max(candidates.len() as u64),

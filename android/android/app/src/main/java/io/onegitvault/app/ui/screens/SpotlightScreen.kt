@@ -400,7 +400,7 @@ private fun SpotlightReelCard(
         else ImageRequest.Builder(context)
             .data(heroUrl)
             .size(720, 360)
-            .allowRgb565(true)
+            .allowHardware(false)
             .crossfade(false)
             .build()
     }

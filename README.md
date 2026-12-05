@@ -22,7 +22,7 @@
 
 | Platform | Current Version | Artifact | Minimum Requirements |
 | :--- | :--- | :--- | :--- |
-| **Android Mobile** | **v3.1.0** | [`OneGitVault-Android-3.1.0.apk`](release/OneGitVault-Android-3.1.0.apk) | Android 7.0+ (API 24–35), `arm64-v8a` / `armeabi-v7a` / `x86_64` |
+| **Android Mobile** | **v3.1.1** | [`OneGitVault-Android-3.1.1.apk`](release/OneGitVault-Android-3.1.1.apk) | Android 7.0+ (API 24–35), `arm64-v8a` / `armeabi-v7a` / `x86_64` |
 | **Windows Desktop** | **v2.3.0** | `OneGitVault-Setup-2.3.0.exe` / Unpacked x64 | Windows 10/11 (x64) |
 
 ---
@@ -40,32 +40,37 @@ Traditional GitHub browsing breaks down quickly on everyday developer workflows:
 
 ## Platform Feature Matrix
 
-| Capability | Android (`v3.1.0`) | Windows Desktop (`v2.3.0`) |
+| Capability | Android (`v3.1.1`) | Windows Desktop (`v2.3.0`) |
 | :--- | :--- | :--- |
 | **GitHub Repository Explorer** | Explore tab (**Android**, **Global**, **Trending** modes) | Multi-column Explore grid/list + filters & infinite scroll |
-| **Intelligent & Entity Search** | Compound/spaced match, `@user`, `owner/repo`, removable search history | `Ctrl+K` / `Cmd+K` frosted Command Palette + topic chips |
+| **Intelligent & Entity Search** | Global GitHub Best Match search (Explore auto-switches to Global), `@user`, `owner/repo`, `0 ms` local index pre-fill | `Ctrl+K` / `Cmd+K` frosted Command Palette + topic chips |
 | **Trending Feeds** | Integrated Trending mode (Daily/Weekly/Monthly, APK or All scope) | Dedicated In-App Trending modal/view + filter retention |
-| **Verified Free Android APK Store** | Dedicated **Apps** tab filtering exclusively verified `.apk` releases | Release asset inspector & download manager |
+| **Verified Free Android APK Store** | Dedicated **Apps** tab filtering exclusively verified `.apk` releases + `0 ms` local category switching | Release asset inspector & download manager |
 | **APK Security & Permission Guard** | ABI check, SHA-256 & APK header verification, signer diff, `REQUEST_INSTALL_PACKAGES` flow | — |
-| **Spotlight Feed** | 120Hz vertical pager, "What It Is & Solves" summary, Smart Shuffle, double-tap save | — |
-| **README Inspector & Translation** | Native Markdown renderer + batch English translation (code blocks preserved) | GFM + DOMPurify sanitizer + parallel batch English translation |
+| **Spotlight Feed** | 120Hz vertical pager, UCB Bandit Smart Shuffle, "What It Is & Solves" summary, double-tap save | — |
+| **README Inspector & Translation** | Native Markdown renderer (`10s` non-blocking fetch + parallel fallbacks) + batch English translation | GFM + DOMPurify sanitizer + parallel batch English translation |
+| **Self-Learning Cache Engine** | Protobuf `RepoCorpus` + 256-dim `TasteVector`, single-flight `Condvar`, HTTP `ETag 304`, inverted index & habit prefetch | Three-tier TTL cache + SWR background revalidation |
 | **Living Vault & Gist Sync** | Folders, notes/tags, Watch/Release Radar, Installed App matcher, `WorkManager` + Widgets | Bookmarks, Starred viewer, bidirectional secret Gist backup |
 | **Friends Co-Watch Rooms** | Gist-backed rooms with **6-digit random numeric Room PIN** (`@handle#PIN`) | Gist-backed Shared Rooms (`onegitvault-shared-room.json`) |
 | **Desktop Handoff Kit** | Laptop queue generating `git clone` Bash/PowerShell scripts & QR handoff | Receives starred/vaulted repos synced via GitHub Gist |
 | **AI Lab Studio** | MCP catalog & FastMCP/config builder + Synthetic safety suite + Endpoint probe | MCP catalog & config generator + Edge-case suite + Endpoint prober |
-| **Auto-Update & Security** | Launch update pill + Hardware Keystore AES-256-GCM token + OAuth Device Flow | Silent Inno Setup updater + Windows Git Credential Manager detection |
+| **Auto-Update & Security** | Formatted Markdown release notes dialog + launch pill + Hardware Keystore AES-256-GCM + OAuth Device Flow | Silent Inno Setup updater + Windows Git Credential Manager detection |
 
 ---
 
-## Android Companion (`v3.1.0` — Kotlin Compose + Rust Core)
+## Android Companion (`v3.1.1` — Kotlin Compose + Rust Core)
 
 Engineered with **Jetpack Compose (Material 3)** on top of a compiled **Rust (`onegitvault_core`)** backend communicating over JNI + Protobuf (`prost`).
 
 ### 1. Explore — Unified Android, Global & Trending Hub
 - **Unified Top Bar Modes**: Switch effortlessly between **Android**, **Global**, and **Trending** straight from the top capsule without extra toolbar clutter.
 - **Broad Android & Mobile Categories**: Browse **Android** (`topic:android`), **APK**, **Android App**, **Mobile App**, **Mobile**, **Media & Streaming**, **Tools & System**, **Privacy & Security**, **Launchers & UI**, and **AI & Productivity** — showing the full ecosystem of apps, libraries, tools, and SDKs on Explore.
-- **Intelligent Search & Controllable History**: Queries automatically expand spaced/compound names (e.g., `cap craft` matches `CapCraft` / `cap-craft`), support direct `@username` profiles and `owner/repo` lookups, store recent searches locally in `SecurePrefs`, and let you remove individual search chips (`×`) or clear history cleanly.
-- **Instant Stale-While-Revalidate (SWR) & Idle Prefetch**: Paints persisted snapshots immediately at startup (`0 ms`), silently revalidates stale feeds in the background without flashing spinners, pre-warms adjacent tabs (`beyondViewportPageCount = 1`) after launch while respecting GitHub Search quotas, and triggers **50% viewport look-ahead** pagination with Coil app-icon preloading.
+- **Global GitHub Search & Controllable History**: Queries pass cleanly to GitHub Search API sorted by native **Best Match** relevance, support explicit `@username` profile and `owner/repo` lookups, automatically switch **Explore** to unfiltered Global search so active filters never hide results, store recent searches locally in `SecurePrefs`, and let you remove individual search chips (`×`) or clear history cleanly.
+- **3-Stage Cache Brain (`cache_brain.rs` + Protobuf)**:
+  - **Stage A (Stability & Request Reduction)**: Single-flight `GET` coalescing (`Condvar`) eliminates concurrent duplicate calls, conditional **HTTP `ETag` (`If-None-Match` -> `304 Not Modified`)** saves GitHub Core quota, and a normalized binary **Protobuf `RepoCorpusStore`** (`ogv_corpus_v1.pb`, up to 1,200 repos + value-based LRFU eviction) replaces redundant XML payloads with adaptive volatility TTLs.
+  - **Stage B (Self-Indexing Corpus)**: An on-device Rust inverted keyword/tag index pre-fills Explore & Apps searches (`0 ms` while live results stream), accelerates `Apps` category switches, and serves offline/rate-limited fallbacks from local history.
+  - **Stage C (Self-Learning Taste Model)**: A compact 256-dim hashed `f32` **Taste Vector** (`ogv_taste_v1.pb`, daily decay `0.96`) learns silently from APK installs, stars, bookmarks, dwell, translations, and quick skips to personalize feeds via a **UCB Bandit** re-ranker and habit-ordered background prefetching (inspectable under **Settings -> Storage & App Engine**).
+- **Zero-Spinner SWR & Look-Ahead Paging**: Paints persisted snapshots immediately at launch, silently revalidates in background, pre-warms adjacent tabs (`beyondViewportPageCount = 1`), triggers **50% viewport look-ahead** pagination with Coil app-icon preloading, and guards detail README loads with a 10s detached timeout + inline retry.
 
 ### 2. Apps — Strict Verified Free `.apk` Store & Safe Installer
 - **Fast Two-Stage Progressive Verification**: Immediately verifies the first batch of uncached candidates (Wave 1) and fills remaining verified `.apk` releases silently in Wave 2 without blocking the screen. Uses single-request **GitHub GraphQL batching** when signed in, or a zero-quota **`HEAD` redirect + compact `expanded_assets` HTML** path across a **10-worker** pool backed by persistent `SecurePrefs` APK caching (`ogv_apk_release_cache_v1`) and negative non-APK caching.
@@ -140,8 +145,8 @@ OneGitVault/
 │   │   │   └── *WidgetProvider / Worker # Trending & Vault Release widgets + 6h WorkManager radar
 │   │   └── app/src/main/jniLibs/        # Compiled libonegitvault_core.so (arm64-v8a, armeabi-v7a, x86_64)
 │   └── rust-core/                       # Native Rust engine (Edition 2021, ureq, prost Protobuf, jni)
-│       ├── proto/                       # JNI Protobuf message schemas
-│       └── src/                         # github_client, curated, shared_vault, ai_lab, readme_parser, habit, security
+│       ├── proto/                       # JNI & RepoCorpusStore / TasteModelState Protobuf schemas
+│       └── src/                         # github_client, cache_brain, curated, shared_vault, ai_lab, readme_parser, habit, models
 ├── electron/
 │   ├── main.cjs                         # Electron 33 Main Process: frameless window, Git Credential Manager, silent updater
 │   └── preload.cjs                      # Context-isolated electronAPI bridge

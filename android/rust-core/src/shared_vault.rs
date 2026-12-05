@@ -410,7 +410,9 @@ pub fn parse_repo_full_name(raw: &str) -> Option<String> {
         }
         candidate = format!("{}/{}", parts[0], parts[1]);
     }
-    let (owner, name) = candidate.split_once('/')?;
+    let (owner_raw, name_raw) = candidate.split_once('/')?;
+    let owner = owner_raw.trim();
+    let name = name_raw.trim();
     if name.contains('/') || !is_valid_slug_part(owner) || !is_valid_slug_part(name) {
         return None;
     }

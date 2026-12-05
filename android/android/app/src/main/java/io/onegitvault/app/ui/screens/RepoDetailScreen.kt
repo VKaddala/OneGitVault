@@ -316,6 +316,13 @@ fun RepoDetailScreen(
                         }
                         when {
                             loading && rawMd.isEmpty() -> {
+                                var showSlowRetry by remember(repo.id, loading) { mutableStateOf(false) }
+                                LaunchedEffect(repo.id, loading) {
+                                    if (loading) {
+                                        kotlinx.coroutines.delay(3_500L)
+                                        showSlowRetry = true
+                                    }
+                                }
                                 Box(
                                     modifier = Modifier.weight(1f).fillMaxWidth(),
                                     contentAlignment = Alignment.Center,
@@ -330,6 +337,16 @@ fun RepoDetailScreen(
                                             style = MaterialTheme.typography.bodySmall,
                                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                                         )
+                                        if (showSlowRetry) {
+                                            OutlinedButton(
+                                                onClick = onRetryLoad,
+                                                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp),
+                                            ) {
+                                                Icon(Icons.Rounded.Refresh, null, modifier = Modifier.size(16.dp))
+                                                Spacer(Modifier.width(6.dp))
+                                                Text("Retry", style = MaterialTheme.typography.labelMedium)
+                                            }
+                                        }
                                     }
                                 }
                             }
@@ -630,24 +647,28 @@ private fun RepoOverviewTab(
                             }
                         }
                         if (!heroUrl.isNullOrBlank()) {
-                            val heroReq = remember(heroUrl) {
-                                ImageRequest.Builder(context)
-                                    .data(heroUrl)
-                                    .size(720, 400)
-                                    .allowRgb565(true)
-                                    .crossfade(false)
-                                    .build()
+                            var heroFailed by remember(heroUrl) { mutableStateOf(false) }
+                            if (!heroFailed) {
+                                val heroReq = remember(heroUrl) {
+                                    ImageRequest.Builder(context)
+                                        .data(heroUrl)
+                                        .size(720, 400)
+                                        .allowHardware(false)
+                                        .crossfade(false)
+                                        .build()
+                                }
+                                AsyncImage(
+                                    model = heroReq,
+                                    contentDescription = "Repository preview",
+                                    onError = { heroFailed = true },
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .heightIn(max = 200.dp)
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .clickable { zoomHeroUrl = heroUrl },
+                                    contentScale = ContentScale.Fit,
+                                )
                             }
-                            AsyncImage(
-                                model = heroReq,
-                                contentDescription = "Repository preview",
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .heightIn(max = 200.dp)
-                                    .clip(RoundedCornerShape(12.dp))
-                                    .clickable { zoomHeroUrl = heroUrl },
-                                contentScale = ContentScale.Fit,
-                            )
                         }
                         highlights.take(4).forEach { hl ->
                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {

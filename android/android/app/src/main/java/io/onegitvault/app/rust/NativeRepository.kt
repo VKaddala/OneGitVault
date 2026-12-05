@@ -114,7 +114,7 @@ class NativeRepository(private val prefs: SecurePrefs) {
         val cleanQ = searchQuery.trim().lowercase(Locale.ROOT)
         val directUser = ignoreFilters && cleanQ.isNotEmpty()
         return if (directUser) {
-            "discover_q|$cleanQ"
+            "discover_q3|$cleanQ"
         } else {
             "discover|$categoryId|$cleanQ|$sort|$period|${language.trim().lowercase(Locale.ROOT)}|$isApkTab|$minStars"
         }
@@ -128,14 +128,111 @@ class NativeRepository(private val prefs: SecurePrefs) {
         searchQuery: String,
         sort: String,
         language: String,
-    ): String = "verified_apk|$categoryId|${searchQuery.trim().lowercase(Locale.ROOT)}|$sort|${language.trim().lowercase(Locale.ROOT)}"
+    ): String = "verified_apk_v3|$categoryId|${searchQuery.trim().lowercase(Locale.ROOT)}|$sort|${language.trim().lowercase(Locale.ROOT)}"
 
     fun aiLabCacheKey(kind: String, filter: String, searchQuery: String, sort: String): String =
         "ailab|$kind|$filter|${searchQuery.trim().lowercase(Locale.ROOT)}|$sort"
 
     fun peekCachedFeed(cacheKey: String): CachedFeedEntry? = prefs.loadFeedCache(cacheKey)
 
-    fun isFeedFresh(entry: CachedFeedEntry): Boolean = prefs.isFeedCacheFresh(entry)
+    fun isFeedFresh(entry: CachedFeedEntry): Boolean = isAdaptiveFeedFresh(entry.key, entry)
+
+    fun isAdaptiveFeedFresh(cacheKey: String, entry: CachedFeedEntry, nowMs: Long = System.currentTimeMillis()): Boolean {
+        if (entry.cachedAtMs <= 0L || nowMs < entry.cachedAtMs) return false
+        val ttlMs = when {
+            cacheKey.startsWith("verified_apk") -> {
+                // Dormant APK collections (>14d since latest push) stay valid longer to save GitHub calls
+                2L * 60L * 60L * 1000L
+            }
+            cacheKey.startsWith("discover|") && cacheKey.contains("|all|") -> {
+                45L * 60L * 1000L
+            }
+            cacheKey.startsWith("discover_q3|") || cacheKey.startsWith("discover_q2|") -> {
+                12L * 60L * 1000L
+            }
+            else -> SecurePrefs.FEED_CACHE_FRESH_TTL_MS
+        }
+        return (nowMs - entry.cachedAtMs) <= ttlMs
+    }
+
+    suspend fun initCacheBrain(storageDir: String, pinnedRepoIds: List<Long>): CacheBrainTelemetry =
+        withContext(Dispatchers.IO) {
+            val payload = buildJsonObject {
+                put("storage_dir", storageDir)
+                put("pinned_repo_ids", codec.encodeToJsonElement(pinnedRepoIds))
+            }.toString()
+            RustJson.call<CacheBrainTelemetry>("cache_brain_init", payload)
+                .getOrDefault(CacheBrainTelemetry())
+        }
+
+    suspend fun flushCacheBrain(): Long = withContext(Dispatchers.IO) {
+        val res = RustJson.call<JsonObject>("cache_brain_flush", "{}").getOrNull()
+        res?.get("bytes")?.toString()?.toLongOrNull() ?: 0L
+    }
+
+    suspend fun queryLocalCorpus(
+        query: String,
+        apkOnly: Boolean = false,
+        categoryId: String = "all",
+        language: String = "",
+        limit: Int = 30,
+    ): List<Repository> = withContext(Dispatchers.Default) {
+        val payload = buildJsonObject {
+            put("query", query)
+            put("apk_only", apkOnly)
+            put("category_id", categoryId)
+            put("language", language)
+            put("limit", limit)
+        }.toString()
+        RustJson.call<ReposWrapper>("cache_brain_query_local", payload)
+            .getOrDefault(ReposWrapper()).repositories
+    }
+
+    suspend fun recordTasteSignal(
+        repo: Repository,
+        kind: String,
+        tab: String = "discover",
+        category: String = "all",
+    ): CacheBrainTelemetry = withContext(Dispatchers.IO) {
+        val payload = buildJsonObject {
+            put("repo", codec.encodeToJsonElement(repo))
+            put("kind", kind)
+            put("tab", tab)
+            put("category", category)
+        }.toString()
+        RustJson.call<CacheBrainTelemetry>("cache_brain_record_signal", payload)
+            .getOrDefault(CacheBrainTelemetry())
+    }
+
+    suspend fun rerankWithBandit(
+        repos: List<Repository>,
+        mode: String = "spotlight",
+        seenIds: Set<Long> = emptySet(),
+    ): List<Repository> = withContext(Dispatchers.Default) {
+        if (repos.size <= 2) return@withContext repos
+        val payload = buildJsonObject {
+            put("repositories", codec.encodeToJsonElement(repos))
+            put("mode", mode)
+            put("seen_ids", codec.encodeToJsonElement(seenIds.toList()))
+        }.toString()
+        RustJson.call<ReposWrapper>("cache_brain_rerank", payload)
+            .getOrNull()?.repositories?.takeIf { it.isNotEmpty() } ?: repos
+    }
+
+    suspend fun getAdaptivePrefetchPlan(): AdaptivePrefetchPlan = withContext(Dispatchers.Default) {
+        RustJson.call<AdaptivePrefetchPlan>("cache_brain_prefetch_plan", "{}")
+            .getOrDefault(AdaptivePrefetchPlan())
+    }
+
+    suspend fun getCacheBrainStats(): CacheBrainTelemetry = withContext(Dispatchers.Default) {
+        RustJson.call<CacheBrainTelemetry>("cache_brain_stats", "{}")
+            .getOrDefault(CacheBrainTelemetry())
+    }
+
+    suspend fun clearCacheBrain(): CacheBrainTelemetry = withContext(Dispatchers.IO) {
+        RustJson.call<CacheBrainTelemetry>("cache_brain_clear", "{}")
+            .getOrDefault(CacheBrainTelemetry())
+    }
 
     suspend fun warmRustApkCacheFromDisk(): Int = withContext(Dispatchers.IO) {
         val entries = prefs.loadApkCacheEntries()
@@ -202,7 +299,7 @@ class NativeRepository(private val prefs: SecurePrefs) {
     ): FetchRepositoriesResult {
         if (diskCacheKey != null && !forceRefresh) {
             val cached = prefs.loadFeedCache(diskCacheKey)
-            if (cached != null && prefs.isFeedCacheFresh(cached)) {
+            if (cached != null && isAdaptiveFeedFresh(diskCacheKey, cached)) {
                 return cached.result.copy(fromCache = true)
             }
         }
@@ -280,7 +377,7 @@ class NativeRepository(private val prefs: SecurePrefs) {
         } else null
         if (diskKey != null && !forceRefresh) {
             val cached = prefs.loadFeedCache(diskKey)
-            if (cached != null && prefs.isFeedCacheFresh(cached) && cached.result.repositories.isNotEmpty()) {
+            if (cached != null && isAdaptiveFeedFresh(diskKey, cached) && cached.result.repositories.isNotEmpty()) {
                 return@withContext cached.result.copy(fromCache = true)
             }
         }
@@ -369,11 +466,14 @@ class NativeRepository(private val prefs: SecurePrefs) {
         val payload = buildJsonObject {
             put("full_name", repo.fullName)
             put("repo", codec.encodeToJsonElement(repo))
+            put("force_refresh", forceRefresh)
             put("token", prefs.getSecureToken())
         }.toString()
         val res = RustJson.call<RepoDetailBundle>("github_fetch_repo_bundle", payload)
         res.onSuccess { bundle ->
-            prefs.saveRecentDetailCache(bundle)
+            if (bundle.readmeMarkdown.isNotBlank()) {
+                prefs.saveRecentDetailCache(bundle)
+            }
         }
         res
     }

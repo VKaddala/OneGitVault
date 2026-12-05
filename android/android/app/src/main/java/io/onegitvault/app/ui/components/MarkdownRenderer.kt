@@ -127,6 +127,14 @@ private val ANY_TAG_REGEX = Regex("""<[^>\n]+>""")
 
 private const val MAX_README_PARSE_CHARS = 180_000
 private const val MAX_INLINE_TEXT_CHARS = 8_000
+private const val MAX_CODE_BLOCK_CHARS = 12_000
+
+/** Bounded slice that drops any trailing unpaired UTF-16 high surrogate to keep Android/Compose text layout safe. */
+private fun safeTakeValidUtf16(raw: String, maxChars: Int): String {
+    if (raw.length <= maxChars) return raw
+    val end = if (maxChars > 0 && Character.isHighSurrogate(raw[maxChars - 1])) maxChars - 1 else maxChars
+    return raw.substring(0, end)
+}
 
 /** Strips HTML `<!-- ... -->` comments cleanly in linear O(N) time without regex recursion. */
 private fun stripHtmlCommentsLinear(input: String): String {
@@ -256,7 +264,7 @@ private fun unwrapHtmlBlocksLinear(
 }
 
 private fun preprocessMarkdown(raw: String, repoFullName: String, branch: String): String {
-    val bounded = if (raw.length > MAX_README_PARSE_CHARS) raw.take(MAX_README_PARSE_CHARS) else raw
+    val bounded = safeTakeValidUtf16(raw, MAX_README_PARSE_CHARS)
 
     // 1. Collect Markdown reference links: [ref-id]: https://...
     val refDefs = HashMap<String, String>(64)
@@ -586,7 +594,7 @@ private fun AnnotatedString.Builder.appendSimpleInlineTokens(
                     append(inner)
                 }
             }
-            (tok.startsWith("*") && tok.endsWith("*")) || (tok.startsWith("_") && tok.endsWith("_")) && tok.length > 2 -> {
+            ((tok.startsWith("*") && tok.endsWith("*")) || (tok.startsWith("_") && tok.endsWith("_"))) && tok.length > 2 -> {
                 val inner = tok.substring(1, tok.length - 1)
                 withStyle(SpanStyle(fontStyle = FontStyle.Italic)) {
                     append(inner)
@@ -630,7 +638,7 @@ private fun AnnotatedString.Builder.appendInlineMarkdown(
     linkListener: LinkInteractionListener? = null,
     depth: Int = 0,
 ) {
-    val safeText = if (text.length > MAX_INLINE_TEXT_CHARS) text.take(MAX_INLINE_TEXT_CHARS) + "..." else text
+    val safeText = if (text.length > MAX_INLINE_TEXT_CHARS) safeTakeValidUtf16(text, MAX_INLINE_TEXT_CHARS) + "..." else text
     if (depth > 3) {
         append(safeText)
         return
@@ -802,8 +810,15 @@ private fun MarkdownBlockItem(
                             )
                         }
                     }
+                    val displayCode = remember(block.code) {
+                        if (block.code.length > MAX_CODE_BLOCK_CHARS) {
+                            safeTakeValidUtf16(block.code, MAX_CODE_BLOCK_CHARS) + "\n… [code truncated for stability]"
+                        } else {
+                            block.code
+                        }
+                    }
                     Text(
-                        text = block.code,
+                        text = displayCode,
                         style = MaterialTheme.typography.bodySmall.copy(
                             fontFamily = FontFamily.Monospace,
                             color = Color(0xFFE2E8F0),
@@ -829,12 +844,12 @@ private fun MarkdownBlockItem(
                             .padding(horizontal = 8.dp, vertical = 6.dp),
                         horizontalArrangement = Arrangement.spacedBy(16.dp),
                     ) {
-                        block.headers.forEach { h ->
+                        block.headers.take(10).forEach { h ->
                             Text(
-                                text = h,
+                                text = safeTakeValidUtf16(h, 160),
                                 style = MaterialTheme.typography.labelMedium,
                                 fontWeight = FontWeight.Bold,
-                                modifier = Modifier.widthIn(min = 90.dp),
+                                modifier = Modifier.widthIn(min = 90.dp, max = 260.dp),
                             )
                         }
                     }
@@ -843,11 +858,11 @@ private fun MarkdownBlockItem(
                             modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
                             horizontalArrangement = Arrangement.spacedBy(16.dp),
                         ) {
-                            row.forEach { cell ->
+                            row.take(10).forEach { cell ->
                                 Text(
-                                    text = buildInlineMarkdown(cell, repoFullName, defaultBranch, linkColor, codeBg),
+                                    text = buildInlineMarkdown(safeTakeValidUtf16(cell, 300), repoFullName, defaultBranch, linkColor, codeBg),
                                     style = MaterialTheme.typography.bodySmall,
-                                    modifier = Modifier.widthIn(min = 90.dp),
+                                    modifier = Modifier.widthIn(min = 90.dp, max = 260.dp),
                                 )
                             }
                         }
@@ -863,7 +878,7 @@ private fun MarkdownBlockItem(
                     ImageRequest.Builder(context)
                         .data(block.url)
                         .size(720, 440)
-                        .allowRgb565(true)
+                        .allowHardware(false)
                         .crossfade(false)
                         .build()
                 }
@@ -904,7 +919,7 @@ fun MarkdownLazyViewer(
     headerContent: (@Composable () -> Unit)? = null,
 ) {
     val fastSmallBlocks = remember(markdown, repoFullName, defaultBranch) {
-        if (markdown.length <= 1_500) parseMarkdownBlocks(markdown, repoFullName, defaultBranch).take(450)
+        if (markdown.length <= 12_000) parseMarkdownBlocks(markdown, repoFullName, defaultBranch).take(450)
         else null
     }
     val asyncBlocks by produceState<List<MdBlock>?>(
@@ -913,12 +928,12 @@ fun MarkdownLazyViewer(
         key2 = repoFullName,
         key3 = defaultBranch,
     ) {
-        if (fastSmallBlocks != null) {
-            value = fastSmallBlocks
-        } else {
-            value = withContext(Dispatchers.Default) {
+        value = fastSmallBlocks ?: runCatching {
+            withContext(Dispatchers.Default) {
                 parseMarkdownBlocks(markdown, repoFullName, defaultBranch).take(450)
             }
+        }.getOrElse {
+            listOf(MdBlock.Paragraph(markdown.take(4_000)))
         }
     }
     val blocks = asyncBlocks
